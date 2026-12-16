@@ -1,7 +1,6 @@
 package com.mastercard.fdx.mock.oauth2.server.service;
 
 import java.text.ParseException;
-import java.util.Collections;
 import java.util.HashSet;
 
 import com.mastercard.fdx.mock.oauth2.server.config.ApplicationProperties;
@@ -35,6 +34,23 @@ public class AuthorizationValidatorService {
     @Autowired
     private ApplicationProperties appProps;
 
+    @Autowired
+    private ConsentService consentService;
+
+    public void validateConsentAccess(String authorization, String consentId)
+            throws BadJOSEException, ParseException, JOSEException, com.nimbusds.oauth2.sdk.ParseException {
+        validateConsentAccess(authorization, consentId, org.springframework.http.HttpStatus.NOT_FOUND);
+    }
+
+    public void validateConsentAccess(String authorization, String consentId,
+            org.springframework.http.HttpStatus deniedStatus)
+            throws BadJOSEException, ParseException, JOSEException, com.nimbusds.oauth2.sdk.ParseException {
+        validateAccessToken(authorization);
+        String token = BearerAccessToken.parse(authorization).getValue();
+        consentService.authorizeConsent(consentId, com.nimbusds.jwt.SignedJWT.parse(token).getJWTClaimsSet(), token,
+                deniedStatus);
+    }
+
     /**
      * Below method validates the jwt authorization token from DCR flow.
      * @param authorisation
@@ -54,7 +70,7 @@ public class AuthorizationValidatorService {
                         .subject(clientId)
                         .build(),
                 // names of required claims
-                new HashSet<>(Collections.emptyList())
+                new HashSet<>(java.util.List.of("exp", "sub", "aud"))
         );
 
         validateJwt(authToken.getValue(), claimsVerifier);
@@ -69,17 +85,18 @@ public class AuthorizationValidatorService {
      * @throws com.nimbusds.oauth2.sdk.ParseException
      */
     public void validateAccessToken(String authorisation)
-            throws BadJOSEException, ParseException, JOSEException {
+            throws BadJOSEException, ParseException, JOSEException, com.nimbusds.oauth2.sdk.ParseException {
+        BearerAccessToken authToken = BearerAccessToken.parse(authorisation);
 
         JWTClaimsSetVerifier<SecurityContext> claimsVerifier = new DefaultJWTClaimsVerifier<>(
                 new JWTClaimsSet.Builder()
                         .issuer(appProps.getAuthServerBaseUrl())
                         .build(),
                 // names of required claims
-                new HashSet<>(Collections.emptyList())
+                new HashSet<>(java.util.List.of("exp", "sub", "aud"))
         );
 
-        validateJwt(authorisation, claimsVerifier);
+        validateJwt(authToken.getValue(), claimsVerifier);
     }
 
     private void validateJwt(String authToken, JWTClaimsSetVerifier<SecurityContext> claimsVerifier)

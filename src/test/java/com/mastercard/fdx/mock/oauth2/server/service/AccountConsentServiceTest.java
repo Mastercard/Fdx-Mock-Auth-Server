@@ -82,8 +82,52 @@ class AccountConsentServiceTest {
     @Mock
     private CustomerConsentRepository customerConsentRepository;
 
+    @Mock
+    private org.springframework.security.oauth2.server.authorization.OAuth2AuthorizationService authorizationService;
+
     @InjectMocks
     private AccountConsentService acs;
+
+    @Test
+    void originatingDurationBoundToServerStateClientAndPrincipal() {
+        var original = org.springframework.security.oauth2.core.endpoint.OAuth2AuthorizationRequest.authorizationCode()
+                .authorizationUri("http://localhost/authorize").clientId("client")
+                .additionalParameters(java.util.Map.of("authorization_details",
+                        "[{\"type\":\"fdx_v1.0\",\"consentRequest\":{\"durationType\":\"PERSISTENT\",\"lookbackPeriod\":60}}]"))
+                .build();
+        var authorization = mock(org.springframework.security.oauth2.server.authorization.OAuth2Authorization.class);
+        when(authorizationService.findByToken(Mockito.eq("state"), Mockito.any())).thenReturn(authorization);
+        when(authorization.getAttribute(org.springframework.security.oauth2.core.endpoint.OAuth2AuthorizationRequest.class.getName()))
+                .thenReturn(original);
+        when(authorization.getPrincipalName()).thenReturn("user");
+        org.springframework.security.core.context.SecurityContextHolder.getContext().setAuthentication(
+                new org.springframework.security.authentication.UsernamePasswordAuthenticationToken("user", "unused"));
+        try {
+            assertEquals("PERSISTENT", acs.durationForAuthorization("client", "state").durationType());
+            assertEquals(60, acs.durationForAuthorization("client", "state").lookbackPeriod());
+            assertThrows(com.mastercard.fdx.mock.oauth2.server.exception.ConsentApiException.class,
+                    () -> acs.durationForAuthorization("other-client", "state"));
+        } finally {
+            org.springframework.security.core.context.SecurityContextHolder.clearContext();
+        }
+    }
+
+    @Test
+    void selectedDurationCannotEnlargeRequestedPeriodOrAcceptInvalidBounds() {
+        when(restTemplate.postForObject(Mockito.anyString(), Mockito.any(), Mockito.any(Class.class)))
+                .thenReturn(createTestAccountConsent());
+        acs.registerConsent(null, "user", List.of("account"), 365 * 86400L,
+                new com.mastercard.fdx.mock.oauth2.server.consent.ConsentDurationRequest("TIME_BOUND", 30, 60));
+        var request = org.mockito.ArgumentCaptor.forClass(HttpEntity.class);
+        Mockito.verify(restTemplate).postForObject(Mockito.anyString(), request.capture(), Mockito.any(Class.class));
+        JSONObject body = new JSONObject(request.getValue().getBody().toString());
+        assertEquals(30 * 86400L, body.getLong("consentShareDurationSeconds"));
+        assertEquals("TIME_BOUND", body.getString("durationType"));
+        assertThrows(com.mastercard.fdx.mock.oauth2.server.exception.ConsentApiException.class,
+                () -> acs.registerConsent(null, "user", List.of("account"), 0));
+        assertThrows(com.mastercard.fdx.mock.oauth2.server.exception.ConsentApiException.class,
+                () -> acs.registerConsent(null, "user", List.of("account"), 366 * 86400L));
+    }
 
     @Test
     void testGetAccounts() {
@@ -239,6 +283,31 @@ class AccountConsentServiceTest {
         String parObj = PushAuthorizationRequestTestUtils.generateSignedPAR(jwk, true, OAuth2AuthorizationRequestUtils.MAX_SHARING_DURATION);
         ModelAndView mv = acs.requestAccountConsent("CLIENT_ID", "SCOPES", "STATE", null, parObj);
         assertNotNull(mv);
+    }
+
+    @Test
+    void testRequestAccountConsent_usesRegisteredClientName() {
+        RegisteredClient client = Mockito.mock(RegisteredClient.class);
+        when(client.getClientName()).thenReturn("Acme Aggregator");
+        when(registeredClientRepository.findByClientId("CLIENT_ID")).thenReturn(client);
+        ModelAndView mv = acs.requestAccountConsent("CLIENT_ID", "SCOPES", "STATE", null, null);
+        assertEquals("Acme Aggregator", mv.getModelMap().get("paramClientName"));
+    }
+
+    @Test
+    void testRequestAccountConsent_fallsBackToClientIdWhenClientMissing() {
+        when(registeredClientRepository.findByClientId("CLIENT_ID")).thenReturn(null);
+        ModelAndView mv = acs.requestAccountConsent("CLIENT_ID", "SCOPES", "STATE", null, null);
+        assertEquals("CLIENT_ID", mv.getModelMap().get("paramClientName"));
+    }
+
+    @Test
+    void testRequestAccountConsent_fallsBackToClientIdWhenNameBlank() {
+        RegisteredClient client = Mockito.mock(RegisteredClient.class);
+        when(client.getClientName()).thenReturn("   ");
+        when(registeredClientRepository.findByClientId("CLIENT_ID")).thenReturn(client);
+        ModelAndView mv = acs.requestAccountConsent("CLIENT_ID", "SCOPES", "STATE", null, null);
+        assertEquals("CLIENT_ID", mv.getModelMap().get("paramClientName"));
     }
 
     @Test

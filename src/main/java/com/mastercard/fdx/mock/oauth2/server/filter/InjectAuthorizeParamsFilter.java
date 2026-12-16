@@ -62,10 +62,26 @@ public class InjectAuthorizeParamsFilter extends OncePerRequestFilter {
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain filterChain) throws ServletException, IOException {
         RequestWrapper req = new RequestWrapper(request);
+        if ("GET".equals(req.getMethod()) && DEFAULT_AUTHORIZATION_ENDPOINT_URI.equals(req.getServletPath())
+                && req.getParameter("authorization_details") != null) {
+            try {
+                if (req.getParameterValues("authorization_details").length != 1) {
+                    throw new IllegalArgumentException("Duplicate authorization_details");
+                }
+                java.util.Map<String, Object> parameters = new java.util.HashMap<>();
+                parameters.put("authorization_details", req.getParameter("authorization_details"));
+                if (req.getParameter("request") != null) parameters.put("request", req.getParameter("request"));
+                com.mastercard.fdx.mock.oauth2.server.consent.ConsentDurationRequest.from(parameters);
+            } catch (IllegalArgumentException ex) {
+                response.sendError(HttpServletResponse.SC_BAD_REQUEST, ex.getMessage());
+                return;
+            }
+        }
         if (this.authorizationEndpointMatcher.matches(req)) {
             try {
+                com.mastercard.fdx.mock.oauth2.server.consent.ConsentDurationRequest.fromForm(request.getQueryString());
                 String requestObj = req.getParameter(ApplicationConstant.OAUTH2_PARAM_REQUEST);
-                log.trace("Received RequestURI: [" + requestObj + "]");
+                log.trace("Processing authorization request object");
 
                 ConsentResponseWrapper res = new ConsentResponseWrapper(response, Map.of(ApplicationConstant.OAUTH2_PARAM_REQUEST, requestObj));
 
@@ -77,6 +93,9 @@ public class InjectAuthorizeParamsFilter extends OncePerRequestFilter {
 
                 return;
 
+            } catch (IllegalArgumentException ex) {
+                response.sendError(HttpServletResponse.SC_BAD_REQUEST, ex.getMessage());
+                return;
             } catch (OAuth2AuthorizationException ex) {
                 throw ex;
             } catch (Exception e) {

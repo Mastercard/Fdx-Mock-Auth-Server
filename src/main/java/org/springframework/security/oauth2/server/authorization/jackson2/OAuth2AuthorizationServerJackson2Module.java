@@ -1,5 +1,6 @@
 /*
- * Copyright 2020-2022 the original author or authors.
+ * Copyright 2020-2024 the original author or authors.
+ * Modified by Mastercard (2024-2026) for the FDX v6.5 mock server; see NOTICE.md for details.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -15,18 +16,21 @@
  */
 package org.springframework.security.oauth2.server.authorization.jackson2;
 
-import com.fasterxml.jackson.core.Version;
-import com.fasterxml.jackson.databind.module.SimpleModule;
-import org.springframework.security.jackson2.SecurityJackson2Modules;
-import org.springframework.security.oauth2.core.endpoint.OAuth2AuthorizationRequest;
-import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
-import org.springframework.security.oauth2.jose.jws.SignatureAlgorithm;
-import org.springframework.security.oauth2.server.authorization.settings.OAuth2TokenFormat;
-
 import java.time.Duration;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
+
+import com.fasterxml.jackson.core.Version;
+import com.fasterxml.jackson.databind.module.SimpleModule;
+
+import org.springframework.security.jackson2.SecurityJackson2Modules;
+import org.springframework.security.oauth2.core.endpoint.OAuth2AuthorizationRequest;
+import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
+import org.springframework.security.oauth2.jose.jws.SignatureAlgorithm;
+import org.springframework.security.oauth2.server.authorization.authentication.OAuth2TokenExchangeActor;
+import org.springframework.security.oauth2.server.authorization.authentication.OAuth2TokenExchangeCompositeAuthenticationToken;
+import org.springframework.security.oauth2.server.authorization.settings.OAuth2TokenFormat;
 
 /**
  * Jackson {@code Module} for {@code spring-authorization-server}, that registers the
@@ -36,9 +40,11 @@ import java.util.LinkedHashSet;
  * <li>{@link UnmodifiableMapMixin}</li>
  * <li>{@link HashSetMixin}</li>
  * <li>{@link OAuth2AuthorizationRequestMixin}</li>
+ * <li>{@link OAuth2TokenExchangeCompositeAuthenticationTokenMixin}</li>
  * <li>{@link DurationMixin}</li>
  * <li>{@link JwsAlgorithmMixin}</li>
  * <li>{@link OAuth2TokenFormatMixin}</li>
+ * <li>{@link StringArrayMixin}</li>
  * </ul>
  *
  * If not already enabled, default typing will be automatically enabled as type info is
@@ -62,29 +68,34 @@ import java.util.LinkedHashSet;
  * @see DurationMixin
  * @see JwsAlgorithmMixin
  * @see OAuth2TokenFormatMixin
+ * @see StringArrayMixin
  */
 public class OAuth2AuthorizationServerJackson2Module extends SimpleModule {
 
-    public OAuth2AuthorizationServerJackson2Module() {
-        super(OAuth2AuthorizationServerJackson2Module.class.getName(), new Version(1, 0, 0, null, null, null));
-    }
+	public OAuth2AuthorizationServerJackson2Module() {
+		super(OAuth2AuthorizationServerJackson2Module.class.getName(), new Version(1, 0, 0, null, null, null));
+	}
 
-    @Override
-    public void setupModule(SetupContext context) {
-        SecurityJackson2Modules.enableDefaultTyping(context.getOwner());
-        context.setMixInAnnotations(Collections.unmodifiableMap(Collections.emptyMap()).getClass(),
-                UnmodifiableMapMixin.class);
-        context.setMixInAnnotations(HashSet.class, HashSetMixin.class);
-        context.setMixInAnnotations(LinkedHashSet.class, HashSetMixin.class);
-        context.setMixInAnnotations(OAuth2AuthorizationRequest.class, OAuth2AuthorizationRequestMixin.class);
-        context.setMixInAnnotations(Duration.class, DurationMixin.class);
-        context.setMixInAnnotations(SignatureAlgorithm.class, JwsAlgorithmMixin.class);
-        context.setMixInAnnotations(MacAlgorithm.class, JwsAlgorithmMixin.class);
-        context.setMixInAnnotations(OAuth2TokenFormat.class, OAuth2TokenFormatMixin.class);
-
-        // FAIP-284 Handles class types for to handle the new CDR fields “account_id“ and “sharing_expires_at“
-        context.setMixInAnnotations((new String[0]).getClass(), StringArrayMixin.class);
-        context.setMixInAnnotations(Long.class, LongMixin.class);
-    }
+	@Override
+	public void setupModule(SetupContext context) {
+		SecurityJackson2Modules.enableDefaultTyping(context.getOwner());
+		context.setMixInAnnotations(Collections.unmodifiableMap(Collections.emptyMap()).getClass(),
+				UnmodifiableMapMixin.class);
+		context.setMixInAnnotations(HashSet.class, HashSetMixin.class);
+		context.setMixInAnnotations(LinkedHashSet.class, HashSetMixin.class);
+		context.setMixInAnnotations(OAuth2TokenExchangeActor.class, OAuth2TokenExchangeActorMixin.class);
+		context.setMixInAnnotations(OAuth2AuthorizationRequest.class, OAuth2AuthorizationRequestMixin.class);
+		context.setMixInAnnotations(OAuth2TokenExchangeCompositeAuthenticationToken.class,
+				OAuth2TokenExchangeCompositeAuthenticationTokenMixin.class);
+		context.setMixInAnnotations(Duration.class, DurationMixin.class);
+		context.setMixInAnnotations(SignatureAlgorithm.class, JwsAlgorithmMixin.class);
+		context.setMixInAnnotations(MacAlgorithm.class, JwsAlgorithmMixin.class);
+		context.setMixInAnnotations(OAuth2TokenFormat.class, OAuth2TokenFormatMixin.class);
+		context.setMixInAnnotations(String[].class, StringArrayMixin.class);
+		// FDX customization: register a Long mixin so numeric claims (e.g. consent
+		// duration / timestamps) round-trip with class type info. Not part of upstream
+		// Spring Authorization Server 1.4.3.
+		context.setMixInAnnotations(Long.class, LongMixin.class);
+	}
 
 }

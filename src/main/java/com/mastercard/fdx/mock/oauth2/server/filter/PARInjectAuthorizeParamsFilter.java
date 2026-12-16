@@ -79,7 +79,20 @@ public class PARInjectAuthorizeParamsFilter extends OncePerRequestFilter {
                     }
 
                     PushedAuthorizationRequest par = PushedAuthorizationRequestService.parsePAR(parData.getRequestParams());
+                    String externalDetails = req.getParameter("authorization_details");
+                    if (externalDetails != null && !com.mastercard.fdx.mock.oauth2.server.consent.ConsentDurationRequest
+                            .from(java.util.Map.of("authorization_details", externalDetails)).equals(
+                                    com.mastercard.fdx.mock.oauth2.server.consent.ConsentDurationRequest.fromForm(parData.getRequestParams()))) {
+                        throw new IllegalArgumentException("authorization_details conflicts with the PAR request");
+                    }
+                    req.getParameterMap().put("authorization_details", new String[] {
+                            com.mastercard.fdx.mock.oauth2.server.consent.ConsentDurationRequest
+                                    .authorizationDetailsFromForm(parData.getRequestParams())});
                     AuthorizeParamHelper.injectRequiredAuthorizeParameters(par, req);
+                    log.debug("Forwarding consent duration {}",
+                            com.mastercard.fdx.mock.oauth2.server.consent.ConsentDurationRequest
+                                    .from(java.util.Map.of("authorization_details", req.getParameter("authorization_details")))
+                                    .durationType());
 
                     // Continue with Authorize Flow
                     filterChain.doFilter(req, res);
@@ -89,6 +102,9 @@ public class PARInjectAuthorizeParamsFilter extends OncePerRequestFilter {
                     log.error("RequestURI was not located.");
                     throw new OAuth2AuthorizationException(new OAuth2Error("INVALID_REQUEST_URI", "Provided RequestUri: [" + requestUri + "] was not found.", ""));
                 }
+            } catch (IllegalArgumentException ex) {
+                response.sendError(HttpServletResponse.SC_BAD_REQUEST, ex.getMessage());
+                return;
             } catch (OAuth2AuthorizationException ex) {
                 throw ex;
             } catch (Exception e) {

@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="en"
+      xmlns="http://www.w3.org/1999/xhtml"
+      xmlns:th="http://www.thymeleaf.org">
+  <head>
+    <script th:inline="javascript">
+      var clientId = /*[[${paramClientId}]]*/ null;
+      var clientName = /*[[${paramClientName}]]*/ null;
+      var state = /*[[${paramState}]]*/ null;
+      var scopes = /*[[${paramScopes}]]*/ null;
+      var sharingDuration = /*[[${paramSharingDuration}]]*/ null;
+      var durationType = /*[[${paramDurationType}]]*/ "TIME_BOUND";
+
+      var amendConsent = /*[[${paramAmendConsent}]]*/ null;
+      var prevConsentId = /*[[${paramPrevConsentId}]]*/ null;
+      var prevAccountIds = /*[[${paramPrevAccountIds}]]*/ "";
+
+      var tmp = [[${'NEEDED THIS TO CAUSE THYMELEAF TO ACTUALLY RENDER THE ABOVE.'}]];
+    </script>
+    <meta charset="utf-8" />
+    <link rel="icon" href="/favicon.ico" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#000000" />
+    <meta
+      name="description"
+      content="FDX Mock Bank consent application"
+    />
+    <link rel="apple-touch-icon" href="/logo192.png" />
+    <link rel="manifest" href="/manifest.json" />
+    <title>FDX Mock Bank</title>
+  </head>
+  <body>
+    <noscript>You need to enable JavaScript to run this app.</noscript>
+    <div id="root"></div>
+    <script type="module" src="/src/index.js"></script>
+  </body>
+</html>

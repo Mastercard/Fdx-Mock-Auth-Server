@@ -56,7 +56,13 @@ public class AccountConsentController {
         clientId = HtmlUtils.htmlEscape(clientId);
         scope = HtmlUtils.htmlEscape(scope);
         state = HtmlUtils.htmlEscape(state);
-        return accountConsentService.requestAccountConsent(clientId, scope, state, requestUri, requestObj);
+        var mav = accountConsentService.requestAccountConsent(clientId, scope, state, requestUri, requestObj);
+        var duration = accountConsentService.durationForAuthorization(clientId, state);
+        long sharingSeconds = Long.parseLong(String.valueOf(mav.getModel().getOrDefault(
+                AccountConsentService.PARAM_SHARING_DURATION, AccountConsentService.DEFAULT_SHARING_DURATION)));
+        mav.addObject(AccountConsentService.PARAM_SHARING_DURATION, duration.sharingSeconds(sharingSeconds));
+        mav.addObject("paramDurationType", duration.durationType());
+        return mav;
     }
 
     /**
@@ -94,8 +100,9 @@ public class AccountConsentController {
             String currentUserId = authentication.getName();
             AccountConsentResponse accountConsent = null;
             if(!safeCancelConsent.equalsIgnoreCase("user_cancelled_consent")) {
+                var duration = accountConsentService.durationForAuthorization(safeClientId, safeState);
                 accountConsent = accountConsentService.registerConsent(safePrevConsentId, currentUserId, Arrays.asList(safeAccountIds.split(",")),
-                        consentShareDurationSeconds);
+                        consentShareDurationSeconds, duration);
             }
 
             return accountConsentService.authoriseWithConsent(safeCookie, safeClientId, safeScopes, safeState, safeAccountIds, accountConsent, safeCancelConsent);

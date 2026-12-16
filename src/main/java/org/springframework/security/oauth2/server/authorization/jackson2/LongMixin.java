@@ -1,5 +1,6 @@
 /*
  * Copyright 2020-2021 the original author or authors.
+ * Modified by Mastercard (2024-2026) for the FDX v6.5 mock server; see NOTICE.md for details.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.

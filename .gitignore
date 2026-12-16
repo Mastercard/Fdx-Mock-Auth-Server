@@ -1,0 +1,33 @@
+HELP.md
+target/
+!.mvn/wrapper/maven-wrapper.jar
+!**/src/main/**/target/
+!**/src/test/**/target/
+
+### STS ###
+.apt_generated
+.classpath
+.factorypath
+.project
+.settings
+.springBeans
+.sts4-cache
+
+### IntelliJ IDEA ###
+.idea
+*.iws
+*.iml
+*.ipr
+*.lst
+
+### Build / coverage artifacts ###
+*.class
+jacoco.exec
+jacoco-reports/
+hs_err*.log
+replay_*.log
+
+### Frontend ###
+node_modules/
+.npmrc
+.yarnrc

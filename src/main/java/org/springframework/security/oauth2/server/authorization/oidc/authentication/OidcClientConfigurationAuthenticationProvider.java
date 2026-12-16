@@ -1,5 +1,6 @@
 /*
  * Copyright 2020-2023 the original author or authors.
+ * Modified by Mastercard (2024-2026) for the FDX v6.5 mock server; see NOTICE.md for details.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -45,7 +46,8 @@ import org.springframework.util.Assert;
 import org.springframework.util.StringUtils;
 
 /**
- * An {@link AuthenticationProvider} implementation for OpenID Connect 1.0 Dynamic Client Configuration Endpoint.
+ * An {@link AuthenticationProvider} implementation for OpenID Connect 1.0 Dynamic Client
+ * Configuration Endpoint.
  *
  * @author Ovidiu Popa
  * @author Joe Grandja
@@ -56,143 +58,169 @@ import org.springframework.util.StringUtils;
  * @see OAuth2AuthorizationService
  * @see OidcClientRegistrationAuthenticationToken
  * @see OidcClientRegistrationAuthenticationProvider
- * @see <a href="https://openid.net/specs/openid-connect-registration-1_0.html#ClientConfigurationEndpoint">4. Client Configuration Endpoint</a>
+ * @see <a href=
+ * "https://openid.net/specs/openid-connect-registration-1_0.html#ClientConfigurationEndpoint">4.
+ * Client Configuration Endpoint</a>
  */
 public final class OidcClientConfigurationAuthenticationProvider implements AuthenticationProvider {
-    static final String DEFAULT_CLIENT_CONFIGURATION_AUTHORIZED_SCOPE = "client.read";
-    private final Log logger = LogFactory.getLog(getClass());
-    private final RegisteredClientRepository registeredClientRepository;
-    private final OAuth2AuthorizationService authorizationService;
-    private Converter<RegisteredClient, OidcClientRegistration> clientRegistrationConverter;
-    private static final String NEW_CLIENT_REGISTER_URI = "/fdx/v6/register/";
 
-    /**
-     * Constructs an {@code OidcClientConfigurationAuthenticationProvider} using the provided parameters.
-     *
-     * @param registeredClientRepository the repository of registered clients
-     * @param authorizationService the authorization service
-     */
-    public OidcClientConfigurationAuthenticationProvider(RegisteredClientRepository registeredClientRepository,
-                                                         OAuth2AuthorizationService authorizationService) {
-        Assert.notNull(registeredClientRepository, "registeredClientRepository cannot be null");
-        Assert.notNull(authorizationService, "authorizationService cannot be null");
-        this.registeredClientRepository = registeredClientRepository;
-        this.authorizationService = authorizationService;
-        this.clientRegistrationConverter = new RegisteredClientOidcClientRegistrationConverter();
-    }
+	static final String DEFAULT_CLIENT_CONFIGURATION_AUTHORIZED_SCOPE = "client.read";
 
-    /**
-     * Sets the {@link Converter} used for converting a {@link RegisteredClient} to an {@link OidcClientRegistration}.
-     *
-     * @param clientRegistrationConverter the {@link Converter} used for converting a {@link RegisteredClient} to an {@link OidcClientRegistration}
-     * @since 1.2.0
-     */
-    public void setClientRegistrationConverter(Converter<RegisteredClient, OidcClientRegistration> clientRegistrationConverter) {
-        Assert.notNull(clientRegistrationConverter, "clientRegistrationConverter cannot be null");
-        this.clientRegistrationConverter = clientRegistrationConverter;
-    }
+	private final Log logger = LogFactory.getLog(getClass());
 
-    @Override
-    public Authentication authenticate(Authentication authentication) throws AuthenticationException {
-        OidcClientRegistrationAuthenticationToken clientRegistrationAuthentication =
-                (OidcClientRegistrationAuthenticationToken) authentication;
+	private final RegisteredClientRepository registeredClientRepository;
 
-        if (!StringUtils.hasText(clientRegistrationAuthentication.getClientId())) {
-            // This is not a Client Configuration Request.
-            // Return null to allow OidcClientRegistrationAuthenticationProvider to handle it.
-            return null;
-        }
+	private final OAuth2AuthorizationService authorizationService;
 
-        // Validate the "registration" access token
-        AbstractOAuth2TokenAuthenticationToken<?> accessTokenAuthentication = null;
-        if (AbstractOAuth2TokenAuthenticationToken.class.isAssignableFrom(clientRegistrationAuthentication.getPrincipal().getClass())) {
-            accessTokenAuthentication = (AbstractOAuth2TokenAuthenticationToken<?>) clientRegistrationAuthentication.getPrincipal();
-        }
-        if (accessTokenAuthentication == null || !accessTokenAuthentication.isAuthenticated()) {
-            throw new OAuth2AuthenticationException(OAuth2ErrorCodes.INVALID_TOKEN);
-        }
+	private Converter<RegisteredClient, OidcClientRegistration> clientRegistrationConverter;
 
-        String accessTokenValue = accessTokenAuthentication.getToken().getTokenValue();
-        OAuth2Authorization authorization = this.authorizationService.findByToken(
-                accessTokenValue, OAuth2TokenType.ACCESS_TOKEN);
-        if (authorization == null) {
-            throw new OAuth2AuthenticationException(OAuth2ErrorCodes.INVALID_TOKEN);
-        }
+	/**
+	 * FDX customization: the registration management URI exposed to clients is rewritten
+	 * to the FDX registration path. Not part of upstream Spring Authorization Server 1.4.3.
+	 */
+	private static final String NEW_CLIENT_REGISTER_URI = "/fdx/v6/register/";
 
-        if (this.logger.isTraceEnabled()) {
-            this.logger.trace("Retrieved authorization with access token");
-        }
+	/**
+	 * Constructs an {@code OidcClientConfigurationAuthenticationProvider} using the
+	 * provided parameters.
+	 * @param registeredClientRepository the repository of registered clients
+	 * @param authorizationService the authorization service
+	 */
+	public OidcClientConfigurationAuthenticationProvider(RegisteredClientRepository registeredClientRepository,
+			OAuth2AuthorizationService authorizationService) {
+		Assert.notNull(registeredClientRepository, "registeredClientRepository cannot be null");
+		Assert.notNull(authorizationService, "authorizationService cannot be null");
+		this.registeredClientRepository = registeredClientRepository;
+		this.authorizationService = authorizationService;
+		this.clientRegistrationConverter = new RegisteredClientOidcClientRegistrationConverter();
+	}
 
-        OAuth2Authorization.Token<OAuth2AccessToken> authorizedAccessToken = authorization.getAccessToken();
-        if (!authorizedAccessToken.isActive()) {
-            throw new OAuth2AuthenticationException(OAuth2ErrorCodes.INVALID_TOKEN);
-        }
-        checkScope(authorizedAccessToken, Collections.singleton(DEFAULT_CLIENT_CONFIGURATION_AUTHORIZED_SCOPE));
+	/**
+	 * Sets the {@link Converter} used for converting a {@link RegisteredClient} to an
+	 * {@link OidcClientRegistration}.
+	 * @param clientRegistrationConverter the {@link Converter} used for converting a
+	 * {@link RegisteredClient} to an {@link OidcClientRegistration}
+	 * @since 1.2.0
+	 */
+	public void setClientRegistrationConverter(
+			Converter<RegisteredClient, OidcClientRegistration> clientRegistrationConverter) {
+		Assert.notNull(clientRegistrationConverter, "clientRegistrationConverter cannot be null");
+		this.clientRegistrationConverter = clientRegistrationConverter;
+	}
 
-        return findRegistration(clientRegistrationAuthentication, authorization);
-    }
+	@Override
+	public Authentication authenticate(Authentication authentication) throws AuthenticationException {
+		OidcClientRegistrationAuthenticationToken clientRegistrationAuthentication = (OidcClientRegistrationAuthenticationToken) authentication;
 
-    @Override
-    public boolean supports(Class<?> authentication) {
-        return OidcClientRegistrationAuthenticationToken.class.isAssignableFrom(authentication);
-    }
+		if (!StringUtils.hasText(clientRegistrationAuthentication.getClientId())) {
+			// This is not a Client Configuration Request.
+			// Return null to allow OidcClientRegistrationAuthenticationProvider to handle
+			// it.
+			return null;
+		}
 
-    private OidcClientRegistrationAuthenticationToken findRegistration(OidcClientRegistrationAuthenticationToken clientRegistrationAuthentication,
-                                                                       OAuth2Authorization authorization) {
+		// Validate the "registration" access token
+		AbstractOAuth2TokenAuthenticationToken<?> accessTokenAuthentication = null;
+		if (AbstractOAuth2TokenAuthenticationToken.class
+			.isAssignableFrom(clientRegistrationAuthentication.getPrincipal().getClass())) {
+			accessTokenAuthentication = (AbstractOAuth2TokenAuthenticationToken<?>) clientRegistrationAuthentication
+				.getPrincipal();
+		}
+		if (accessTokenAuthentication == null || !accessTokenAuthentication.isAuthenticated()) {
+			throw new OAuth2AuthenticationException(OAuth2ErrorCodes.INVALID_TOKEN);
+		}
 
-        RegisteredClient registeredClient = this.registeredClientRepository.findByClientId(
-                clientRegistrationAuthentication.getClientId());
-        if (registeredClient == null) {
-            throw new OAuth2AuthenticationException(OAuth2ErrorCodes.INVALID_CLIENT);
-        }
+		String accessTokenValue = accessTokenAuthentication.getToken().getTokenValue();
+		OAuth2Authorization authorization = this.authorizationService.findByToken(accessTokenValue,
+				OAuth2TokenType.ACCESS_TOKEN);
+		if (authorization == null) {
+			throw new OAuth2AuthenticationException(OAuth2ErrorCodes.INVALID_TOKEN);
+		}
 
-        if (!registeredClient.getId().equals(authorization.getRegisteredClientId())) {
-            throw new OAuth2AuthenticationException(OAuth2ErrorCodes.INVALID_CLIENT);
-        }
+		if (this.logger.isTraceEnabled()) {
+			this.logger.trace("Retrieved authorization with access token");
+		}
 
-        if (this.logger.isTraceEnabled()) {
-            this.logger.trace("Validated client configuration request parameters");
-        }
+		OAuth2Authorization.Token<OAuth2AccessToken> authorizedAccessToken = authorization.getAccessToken();
+		if (!authorizedAccessToken.isActive()) {
+			throw new OAuth2AuthenticationException(OAuth2ErrorCodes.INVALID_TOKEN);
+		}
+		checkScope(authorizedAccessToken, Collections.singleton(DEFAULT_CLIENT_CONFIGURATION_AUTHORIZED_SCOPE));
 
-        OidcClientRegistration clientRegistration = this.clientRegistrationConverter.convert(registeredClient);
+		return findRegistration(clientRegistrationAuthentication, authorization);
+	}
 
-        clientRegistration = modifyRegisteredClient(clientRegistration);
-        if (this.logger.isTraceEnabled()) {
-            this.logger.trace("Authenticated client configuration request");
-        }
+	@Override
+	public boolean supports(Class<?> authentication) {
+		return OidcClientRegistrationAuthenticationToken.class.isAssignableFrom(authentication);
+	}
 
-        return new OidcClientRegistrationAuthenticationToken(
-                (Authentication) clientRegistrationAuthentication.getPrincipal(), clientRegistration);
-    }
+	private OidcClientRegistrationAuthenticationToken findRegistration(
+			OidcClientRegistrationAuthenticationToken clientRegistrationAuthentication,
+			OAuth2Authorization authorization) {
 
-    @SuppressWarnings("unchecked")
-    private static void checkScope(OAuth2Authorization.Token<OAuth2AccessToken> authorizedAccessToken, Set<String> requiredScope) {
-        Collection<String> authorizedScope = Collections.emptySet();
-        if (authorizedAccessToken.getClaims().containsKey(OAuth2ParameterNames.SCOPE)) {
-            authorizedScope = (Collection<String>) authorizedAccessToken.getClaims().get(OAuth2ParameterNames.SCOPE);
-        }
-        if (!authorizedScope.containsAll(requiredScope)) {
-            throw new OAuth2AuthenticationException(OAuth2ErrorCodes.INSUFFICIENT_SCOPE);
-        } else if (authorizedScope.size() != requiredScope.size()) {
-            // Restrict the access token to only contain the required scope
-            throw new OAuth2AuthenticationException(OAuth2ErrorCodes.INVALID_TOKEN);
-        }
-    }
+		RegisteredClient registeredClient = this.registeredClientRepository
+			.findByClientId(clientRegistrationAuthentication.getClientId());
+		if (registeredClient == null) {
+			throw new OAuth2AuthenticationException(OAuth2ErrorCodes.INVALID_CLIENT);
+		}
 
-    private OidcClientRegistration modifyRegisteredClient(OidcClientRegistration clientRegistration) {
+		if (!registeredClient.getId().equals(authorization.getRegisteredClientId())) {
+			throw new OAuth2AuthenticationException(OAuth2ErrorCodes.INVALID_CLIENT);
+		}
 
-        if(clientRegistration.getClaims().containsKey(OidcClientMetadataClaimNames.REGISTRATION_CLIENT_URI)){
-            String regClientUri = clientRegistration.getClaims().get(OidcClientMetadataClaimNames.REGISTRATION_CLIENT_URI).toString()
-                    .replace("/connect/register?client_id=", NEW_CLIENT_REGISTER_URI);
-            Map<String, Object> claims = new LinkedHashMap();
-            for (Map.Entry<String, Object> entry :  clientRegistration.getClaims().entrySet()) {
-                if (!entry.getKey().equals(OidcClientMetadataClaimNames.REGISTRATION_CLIENT_URI)) {
-                    claims.put(entry.getKey(), entry.getValue());
-                }
-            }
-            claims.put(OidcClientMetadataClaimNames.REGISTRATION_CLIENT_URI, regClientUri);
-            return OidcClientRegistration.withClaims(claims).build();
-        }
-        return clientRegistration;
-    }
+		if (this.logger.isTraceEnabled()) {
+			this.logger.trace("Validated client configuration request parameters");
+		}
+
+		OidcClientRegistration clientRegistration = this.clientRegistrationConverter.convert(registeredClient);
+
+		clientRegistration = modifyRegisteredClient(clientRegistration);
+
+		if (this.logger.isTraceEnabled()) {
+			this.logger.trace("Authenticated client configuration request");
+		}
+
+		return new OidcClientRegistrationAuthenticationToken(
+				(Authentication) clientRegistrationAuthentication.getPrincipal(), clientRegistration);
+	}
+
+	/**
+	 * FDX customization: rewrite the {@code registration_client_uri} returned to the
+	 * client so it points at the FDX registration path instead of the default
+	 * {@code /connect/register?client_id=} URI.
+	 */
+	private OidcClientRegistration modifyRegisteredClient(OidcClientRegistration clientRegistration) {
+		if (clientRegistration.getClaims().containsKey(OidcClientMetadataClaimNames.REGISTRATION_CLIENT_URI)) {
+			String regClientUri = clientRegistration.getClaims()
+					.get(OidcClientMetadataClaimNames.REGISTRATION_CLIENT_URI).toString()
+					.replace("/connect/register?client_id=", NEW_CLIENT_REGISTER_URI);
+			Map<String, Object> claims = new LinkedHashMap<>();
+			for (Map.Entry<String, Object> entry : clientRegistration.getClaims().entrySet()) {
+				if (!entry.getKey().equals(OidcClientMetadataClaimNames.REGISTRATION_CLIENT_URI)) {
+					claims.put(entry.getKey(), entry.getValue());
+				}
+			}
+			claims.put(OidcClientMetadataClaimNames.REGISTRATION_CLIENT_URI, regClientUri);
+			return OidcClientRegistration.withClaims(claims).build();
+		}
+		return clientRegistration;
+	}
+
+	@SuppressWarnings("unchecked")
+	private static void checkScope(OAuth2Authorization.Token<OAuth2AccessToken> authorizedAccessToken,
+			Set<String> requiredScope) {
+		Collection<String> authorizedScope = Collections.emptySet();
+		if (authorizedAccessToken.getClaims().containsKey(OAuth2ParameterNames.SCOPE)) {
+			authorizedScope = (Collection<String>) authorizedAccessToken.getClaims().get(OAuth2ParameterNames.SCOPE);
+		}
+		if (!authorizedScope.containsAll(requiredScope)) {
+			throw new OAuth2AuthenticationException(OAuth2ErrorCodes.INSUFFICIENT_SCOPE);
+		}
+		else if (authorizedScope.size() != requiredScope.size()) {
+			// Restrict the access token to only contain the required scope
+			throw new OAuth2AuthenticationException(OAuth2ErrorCodes.INVALID_TOKEN);
+		}
+	}
+
 }

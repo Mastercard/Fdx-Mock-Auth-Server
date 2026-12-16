@@ -1,20 +1,24 @@
-# pull official base image
-FROM node:13.12.0-alpine
+# Pull a maintained, non-EOL Node.js LTS base image
+FROM node:20-alpine
 
-# set working directory
+# Set working directory and hand it to the non-root `node` user (uid 1000) that ships
+# with the official Node image, so the dependency install and dev server never run as root
 WORKDIR /app
+RUN chown node:node /app
+USER node
 
-# add `/app/node_modules/.bin` to $PATH
-ENV PATH /app/node_modules/.bin:$PATH
+# Add `/app/node_modules/.bin` to $PATH
+ENV PATH=/app/node_modules/.bin:$PATH
 
-# install app dependencies
-COPY package.json ./
-COPY package-lock.json ./
-RUN npm install 
-RUN npm install react-scripts@3.4.1 -g --silent
+# Install app dependencies using the project's yarn lockfile
+COPY --chown=node:node package.json yarn.lock ./
+RUN yarn install --frozen-lockfile
 
-# add app
-COPY . ./
+# Add app sources
+COPY --chown=node:node . ./
 
-# start app
-CMD ["npm", "start"]
+# Expose the Vite dev server port
+EXPOSE 3000
+
+# Start the Vite development server (bind to all interfaces so it is reachable)
+CMD ["yarn", "dev", "--host"]

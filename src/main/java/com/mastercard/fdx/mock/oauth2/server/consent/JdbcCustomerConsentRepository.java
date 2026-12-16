@@ -2,9 +2,12 @@ package com.mastercard.fdx.mock.oauth2.server.consent;
 
 import org.springframework.jdbc.core.ArgumentPreparedStatementSetter;
 import org.springframework.jdbc.core.JdbcOperations;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.PreparedStatementSetter;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.jdbc.core.SqlParameterValue;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.util.Assert;
 
 import java.sql.ResultSet;
@@ -16,7 +19,9 @@ import java.util.List;
 public class JdbcCustomerConsentRepository implements CustomerConsentRepository {
 
     // @formatter:off
-    private static final String COLUMN_NAMES = "consent_id, auth_code, created_date, end_date, user_id, account_ids, status";
+    private static final String COLUMN_NAMES = "consent_id, auth_code, created_date, end_date, user_id, account_ids, status, "
+            + "client_id, scopes, duration_type, duration_period, lookback_period, updated_date, revocation_reason, "
+            + "revocation_other_reason, revocation_initiator";
     // @formatter:on
 
     private static final String TABLE_NAME = "customer_consent";
@@ -27,23 +32,40 @@ public class JdbcCustomerConsentRepository implements CustomerConsentRepository 
 
     // @formatter:off
     private static final String INSERT_CUSTOMER_CONSENT_SQL = "INSERT INTO " + TABLE_NAME
-            + "(" + COLUMN_NAMES + ") VALUES (?, ?, ?, ?, ?, ?, ?)";
+            + "(" + COLUMN_NAMES + ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
 
     private static final String UPDATE_CUSTOMER_CONSENT_SQL = "UPDATE " + TABLE_NAME
-            + " SET auth_code = ?,end_date = ?,user_id = ?,account_ids = ? WHERE consent_id = ?";
+            + " SET auth_code = ?,end_date = ?,user_id = ?,account_ids = ?,client_id = ?,scopes = ?,"
+            + "duration_type = ?,duration_period = ?,lookback_period = ?,status = 'ACTIVE',"
+            + "updated_date = CURRENT_TIMESTAMP, revocation_reason = NULL, revocation_other_reason = NULL,"
+            + "revocation_initiator = NULL WHERE consent_id = ?";
 
     private static final String UPDATE_STATUS_SQL = "UPDATE " + TABLE_NAME
             + " SET status = ? WHERE consent_id = ?";
+
+    private static final String UPDATE_REVOCATION_SQL = "UPDATE " + TABLE_NAME
+            + " SET status = ?, updated_date = ?, revocation_reason = ?, revocation_other_reason = ?,"
+            + " revocation_initiator = ? WHERE consent_id = ? AND UPPER(status) = 'ACTIVE'";
+
+    private static final String INSERT_REVOCATION_EVENT_SQL = "INSERT INTO consent_revocation_event"
+            + " (consent_id, status, reason, other_reason, initiator, updated_time) VALUES (?, ?, ?, ?, ?, ?)";
+
+    private static final String LOAD_REVOCATION_EVENTS_SQL = "SELECT status, reason, other_reason, initiator,"
+            + " updated_time FROM consent_revocation_event WHERE consent_id = ? ORDER BY id";
     // @formatter:on
 
     private final RowMapper<CustomerConsent> customerConsentRowMapper = new CustomerConsentRowMapper();
 
     private final JdbcOperations jdbcOperations;
 
+    private final TransactionTemplate transactionTemplate;
+
     public JdbcCustomerConsentRepository(JdbcOperations jdbcOperations) {
         Assert.notNull(jdbcOperations, "jdbcOperations cannot be null");
         this.jdbcOperations = jdbcOperations;
-
+        this.transactionTemplate = jdbcOperations instanceof JdbcTemplate template && template.getDataSource() != null
+                ? new TransactionTemplate(new DataSourceTransactionManager(template.getDataSource()))
+                : null;
     }
 
     @Override
@@ -74,6 +96,11 @@ public class JdbcCustomerConsentRepository implements CustomerConsentRepository 
         parameters.add(new SqlParameterValue(Types.TIMESTAMP, customerConsent.getEndDate()));
         parameters.add(new SqlParameterValue(Types.VARCHAR, customerConsent.getUserId()));
         parameters.add(new SqlParameterValue(Types.VARCHAR, customerConsent.getAccountIds()));
+        parameters.add(new SqlParameterValue(Types.VARCHAR, customerConsent.getClientId()));
+        parameters.add(new SqlParameterValue(Types.VARCHAR, customerConsent.getScopes()));
+        parameters.add(new SqlParameterValue(Types.VARCHAR, customerConsent.getDurationType()));
+        parameters.add(new SqlParameterValue(Types.INTEGER, customerConsent.getDurationPeriod()));
+        parameters.add(new SqlParameterValue(Types.INTEGER, customerConsent.getLookbackPeriod()));
         parameters.add(new SqlParameterValue(Types.VARCHAR, customerConsent.getConsentId()));
         PreparedStatementSetter pss = new ArgumentPreparedStatementSetter(parameters.toArray());
         this.jdbcOperations.update(UPDATE_CUSTOMER_CONSENT_SQL, pss);
@@ -88,6 +115,15 @@ public class JdbcCustomerConsentRepository implements CustomerConsentRepository 
         parameters.add(new SqlParameterValue(Types.VARCHAR, customerConsent.getUserId()));
         parameters.add(new SqlParameterValue(Types.VARCHAR, customerConsent.getAccountIds()));
         parameters.add(new SqlParameterValue(Types.VARCHAR, "ACTIVE"));
+        parameters.add(new SqlParameterValue(Types.VARCHAR, customerConsent.getClientId()));
+        parameters.add(new SqlParameterValue(Types.VARCHAR, customerConsent.getScopes()));
+        parameters.add(new SqlParameterValue(Types.VARCHAR, customerConsent.getDurationType()));
+        parameters.add(new SqlParameterValue(Types.INTEGER, customerConsent.getDurationPeriod()));
+        parameters.add(new SqlParameterValue(Types.INTEGER, customerConsent.getLookbackPeriod()));
+        parameters.add(new SqlParameterValue(Types.TIMESTAMP, customerConsent.getUpdatedDate()));
+        parameters.add(new SqlParameterValue(Types.VARCHAR, customerConsent.getRevocationReason()));
+        parameters.add(new SqlParameterValue(Types.VARCHAR, customerConsent.getRevocationOtherReason()));
+        parameters.add(new SqlParameterValue(Types.VARCHAR, customerConsent.getRevocationInitiator()));
         PreparedStatementSetter pss = new ArgumentPreparedStatementSetter(parameters.toArray());
         this.jdbcOperations.update(INSERT_CUSTOMER_CONSENT_SQL, pss);
     }
@@ -98,6 +134,40 @@ public class JdbcCustomerConsentRepository implements CustomerConsentRepository 
         parameters.add(new SqlParameterValue(Types.VARCHAR, consentId));
         PreparedStatementSetter pss = new ArgumentPreparedStatementSetter(parameters.toArray());
         this.jdbcOperations.update(UPDATE_STATUS_SQL, pss);
+    }
+
+    @Override
+    public boolean updateRevocation(String consentId, String status, java.sql.Timestamp updatedDate,
+                                String reason, String otherReason, String initiator) {
+        List<SqlParameterValue> parameters = new ArrayList<>();
+        parameters.add(new SqlParameterValue(Types.VARCHAR, status));
+        parameters.add(new SqlParameterValue(Types.TIMESTAMP, updatedDate));
+        parameters.add(new SqlParameterValue(Types.VARCHAR, reason));
+        parameters.add(new SqlParameterValue(Types.VARCHAR, otherReason));
+        parameters.add(new SqlParameterValue(Types.VARCHAR, initiator));
+        parameters.add(new SqlParameterValue(Types.VARCHAR, consentId));
+        PreparedStatementSetter pss = new ArgumentPreparedStatementSetter(parameters.toArray());
+        Boolean revoked = inTransaction(() -> {
+            // Only an ACTIVE consent can transition, so concurrent revocations record a single event.
+            if (this.jdbcOperations.update(UPDATE_REVOCATION_SQL, pss) != 1) {
+                return false;
+            }
+            this.jdbcOperations.update(INSERT_REVOCATION_EVENT_SQL, consentId, status, reason, otherReason, initiator,
+                    updatedDate);
+            return true;
+        });
+        return Boolean.TRUE.equals(revoked);
+    }
+
+    private <T> T inTransaction(java.util.function.Supplier<T> work) {
+        return transactionTemplate == null ? work.get() : transactionTemplate.execute(status -> work.get());
+    }
+
+    @Override
+    public List<ConsentRevocation> findRevocations(String consentId) {
+        return jdbcOperations.query(LOAD_REVOCATION_EVENTS_SQL, (rs, rowNum) -> new ConsentRevocation(
+                rs.getString("status"), rs.getString("reason"), rs.getString("other_reason"),
+                rs.getString("initiator"), rs.getTimestamp("updated_time")), consentId);
     }
 
     private CustomerConsent findBy(final String filter, Object... args) {
@@ -117,7 +187,16 @@ public class JdbcCustomerConsentRepository implements CustomerConsentRepository 
                     rs.getString("auth_code"),
                     rs.getString("user_id"),
                     rs.getString("account_ids"),
-                    rs.getString("status"));
+                    rs.getString("status"),
+                    rs.getString("client_id"),
+                    rs.getString("scopes"),
+                    rs.getString("duration_type"),
+                    (Integer) rs.getObject("duration_period"),
+                    (Integer) rs.getObject("lookback_period"),
+                    rs.getTimestamp("updated_date"),
+                    rs.getString("revocation_reason"),
+                    rs.getString("revocation_other_reason"),
+                    rs.getString("revocation_initiator"));
         }
     }
 }

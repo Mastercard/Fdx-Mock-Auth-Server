@@ -40,4 +40,37 @@ class RequestWrapperTest {
         assertArrayEquals(xData, reqWrap.getParameterMap().get("x"));
     }
 
+    @Test
+    void getQueryStringReflectsInjectedParamsForGetRequests() {
+        HttpServletRequest req = Mockito.mock(HttpServletRequest.class);
+        Mockito.when(req.getMethod()).thenReturn("GET");
+        Mockito.when(req.getParameterMap()).thenReturn(Map.of("request_uri", new String[]{"urn:par:1"}));
+        Mockito.when(req.getQueryString()).thenReturn("request_uri=urn%3Apar%3A1");
+
+        RequestWrapper reqWrap = new RequestWrapper(req);
+        // Inject a non-standard parameter (as the authorize filters do for PAR authorization_details)
+        reqWrap.getParameterMap().put("authorization_details",
+                new String[]{"[{\"type\":\"fdx_v1.0\"}]"});
+
+        String queryString = reqWrap.getQueryString();
+        // Spring Authorization Server only keeps a parameter when its key is a substring of the
+        // query string, so an injected parameter must be reflected here to survive downstream parsing.
+        assertTrue(queryString.contains("authorization_details"));
+        assertTrue(queryString.contains("request_uri"));
+    }
+
+    @Test
+    void getQueryStringDefersToOriginalForNonGetRequests() {
+        HttpServletRequest req = Mockito.mock(HttpServletRequest.class);
+        Mockito.when(req.getMethod()).thenReturn("POST");
+        Mockito.when(req.getParameterMap()).thenReturn(Map.of("grant_type", new String[]{"client_credentials"}));
+        Mockito.when(req.getQueryString()).thenReturn(null);
+
+        RequestWrapper reqWrap = new RequestWrapper(req);
+
+        // POST form parameters must not leak into the query string, otherwise the token endpoint
+        // would treat body parameters (e.g. grant_type) as query parameters and reject the request.
+        assertNull(reqWrap.getQueryString());
+    }
+
 }

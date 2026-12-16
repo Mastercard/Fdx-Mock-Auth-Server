@@ -1,6 +1,7 @@
 package com.mastercard.fdx.mock.oauth2.server.service;
 
 import com.mastercard.fdx.mock.oauth2.server.common.ApplicationConstant;
+import com.mastercard.fdx.mock.oauth2.server.consent.ConsentDurationRequest;
 import com.mastercard.fdx.mock.oauth2.server.par.PushAuthorizationRequestData;
 import com.mastercard.fdx.mock.oauth2.server.par.PushAuthorizationRequestRepository;
 import com.mastercard.fdx.mock.oauth2.server.utils.RemoteJWKSSetHelper;
@@ -19,16 +20,13 @@ import com.nimbusds.oauth2.sdk.PushedAuthorizationRequest;
 import com.nimbusds.oauth2.sdk.PushedAuthorizationResponse;
 import com.nimbusds.oauth2.sdk.PushedAuthorizationSuccessResponse;
 import com.nimbusds.oauth2.sdk.http.HTTPRequest;
-import com.nimbusds.oauth2.sdk.rar.AuthorizationDetail;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.oauth2.core.endpoint.OAuth2ParameterNames;
 import org.springframework.security.oauth2.server.authorization.client.RegisteredClientRepository;
 import org.springframework.stereotype.Service;
-import org.springframework.util.CollectionUtils;
 
 import java.net.URI;
-import java.util.List;
 
 @Service
 @Slf4j
@@ -57,6 +55,7 @@ public class PushedAuthorizationRequestService {
     public PushedAuthorizationResponse processPAR(String body) {
         try {
             var parReq = parsePAR(body);
+            String authorizationDetails = ConsentDurationRequest.authorizationDetailsFromForm(body);
 
             var client = registeredClientRepository.findByClientId(parReq.getAuthorizationRequest().getClientID().getValue());
             if (client == null) {
@@ -65,24 +64,30 @@ public class PushedAuthorizationRequestService {
 
             validateRequestJws(parReq, client.getClientSettings().getJwkSetUrl());
 
-            var parData = new PushAuthorizationRequestData(DEFAULT_DURATION, parReq.getAuthorizationRequest().toQueryString());
-            setAuthorizationDetails(parData, parReq);
+            String requestParams = java.util.Arrays.stream(parReq.getAuthorizationRequest().toQueryString().split("&"))
+                    .filter(pair -> !ConsentDurationRequest.AUTHORIZATION_DETAILS.equals(
+                            java.net.URLDecoder.decode(pair.split("=", 2)[0], java.nio.charset.StandardCharsets.UTF_8)))
+                    .collect(java.util.stream.Collectors.joining("&"));
+            requestParams += "&authorization_details=" + java.net.URLEncoder.encode(
+                    authorizationDetails, java.nio.charset.StandardCharsets.UTF_8);
+            var parData = new PushAuthorizationRequestData(DEFAULT_DURATION, requestParams);
+            parData.setAuthorizationDetails(authorizationDetails);
             pushAuthorizationRequestRepository.save(parData);
 
             return new PushedAuthorizationSuccessResponse(URI.create(parData.getRequestUri()), parData.getDuration());
 
+        } catch (IllegalArgumentException e) {
+            return new PushedAuthorizationErrorResponse(new ErrorObject("invalid_request", e.getMessage()));
         } catch (Exception e) {
-            log.error("INVALID_PAR_REQUEST - " + e.getLocalizedMessage());
-            return new PushedAuthorizationErrorResponse(new ErrorObject(INVALID_PAR_REQUEST, e.getLocalizedMessage()));
+            log.error("Invalid PAR request ({})", e.getClass().getSimpleName());
+            String description = "The pushed authorization request could not be processed";
+            if (e instanceof ParseException || e instanceof BadJOSEException || e instanceof JOSEException) {
+                description = String.valueOf(e.getLocalizedMessage()).replaceAll("[^\\x20-\\x21\\x23-\\x5b\\x5d-\\x7e]", " ");
+            }
+            return new PushedAuthorizationErrorResponse(new ErrorObject(INVALID_PAR_REQUEST,
+                    description));
         }
 
-    }
-
-    private void setAuthorizationDetails(PushAuthorizationRequestData parData, PushedAuthorizationRequest parReq) {
-        List<AuthorizationDetail> authDetails = parReq.getAuthorizationRequest().getAuthorizationDetails();
-        if(!CollectionUtils.isEmpty(authDetails)){
-            parData.setAuthorizationDetails(parReq.getAuthorizationRequest().getAuthorizationDetails().get(0).toJSONObject().toString());
-        }
     }
 
     public static PushedAuthorizationRequest parsePAR(String body) throws ParseException {

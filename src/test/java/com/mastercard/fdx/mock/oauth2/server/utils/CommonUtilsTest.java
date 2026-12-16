@@ -34,6 +34,23 @@ class CommonUtilsTest {
 		assertNull(resUser);
 	}
 
+	@Test
+	void testTimestamps() {
+		assertNotNull(CommonUtils.now());
+		assertTrue(CommonUtils.fromNow(1000).after(CommonUtils.now()));
+	}
+
+	@Test
+	void testToStringWithErrHandling_NullAndEmpty() {
+		assertNull(CommonUtils.toStringWithErrHandling(null));
+		assertNull(CommonUtils.toStringWithErrHandling(new Object()));
+	}
+
+	@Test
+	void testGetFileContent() {
+		assertEquals("", CommonUtils.getFileContent("nonexistent/", "missing.json"));
+	}
+
 	private class BadClassTest {
 
 		public String getData() throws JsonProcessingException {

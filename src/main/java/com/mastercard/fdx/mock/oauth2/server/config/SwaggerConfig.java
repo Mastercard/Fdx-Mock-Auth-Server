@@ -4,6 +4,7 @@ import io.swagger.v3.oas.annotations.OpenAPIDefinition;
 import io.swagger.v3.oas.models.Components;
 import io.swagger.v3.oas.models.OpenAPI;
 import io.swagger.v3.oas.models.info.Info;
+import io.swagger.v3.oas.models.info.License;
 import io.swagger.v3.oas.models.security.SecurityRequirement;
 import io.swagger.v3.oas.models.security.SecurityScheme;
 import io.swagger.v3.oas.models.servers.Server;
@@ -26,7 +27,8 @@ public class SwaggerConfig {
 				.servers(Arrays.asList(dev))
 				.info(new Info().title("Welcome to FDX Mock Authorization Server!")
 						.description("FDX Mock Authorization Server API reference for developer")
-						.version("v1.0.0"))
+						.version("v1.0.0")
+						.license(new License().name("Apache 2.0").url("https://www.apache.org/licenses/LICENSE-2.0")))
 				.components(new Components().addSecuritySchemes("apiKey", apiKeySecuritySchema()))
 				.security(Collections.singletonList(new SecurityRequirement().addList("apiKey")));
 	}

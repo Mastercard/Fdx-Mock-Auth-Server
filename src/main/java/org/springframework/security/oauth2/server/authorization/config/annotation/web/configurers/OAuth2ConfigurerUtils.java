@@ -1,5 +1,6 @@
 /*
- * Copyright 2020-2022 the original author or authors.
+ * Copyright 2020-2024 the original author or authors.
+ * Modified by Mastercard (2024-2026) for the FDX v6.5 mock server; see NOTICE.md for details.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -15,8 +16,11 @@
  */
 package org.springframework.security.oauth2.server.authorization.config.annotation.web.configurers;
 
+import java.util.Map;
+
 import com.nimbusds.jose.jwk.source.JWKSource;
 import com.nimbusds.jose.proc.SecurityContext;
+
 import org.springframework.beans.factory.BeanFactoryUtils;
 import org.springframework.beans.factory.NoSuchBeanDefinitionException;
 import org.springframework.beans.factory.NoUniqueBeanDefinitionException;
@@ -40,9 +44,8 @@ import org.springframework.security.oauth2.server.authorization.token.OAuth2Refr
 import org.springframework.security.oauth2.server.authorization.token.OAuth2TokenClaimsContext;
 import org.springframework.security.oauth2.server.authorization.token.OAuth2TokenCustomizer;
 import org.springframework.security.oauth2.server.authorization.token.OAuth2TokenGenerator;
+import org.springframework.util.Assert;
 import org.springframework.util.StringUtils;
-
-import java.util.Map;
 
 /**
  * Utility methods for the OAuth 2.0 Configurers.
@@ -50,171 +53,201 @@ import java.util.Map;
  * @author Joe Grandja
  * @since 0.1.2
  */
+/*
+ * FDX customization: widened from package-private to public so that the FDX
+ * {@code AuthorizationServerConfig} (in a different package) can reuse the three
+ * lookup helpers below. All logic is unchanged from upstream Spring Authorization
+ * Server 1.4.3.
+ */
 public final class OAuth2ConfigurerUtils {
 
-    private OAuth2ConfigurerUtils() {
-    }
+	private OAuth2ConfigurerUtils() {
+	}
 
-    public static RegisteredClientRepository getRegisteredClientRepository(HttpSecurity httpSecurity) {
-        RegisteredClientRepository registeredClientRepository = httpSecurity.getSharedObject(RegisteredClientRepository.class);
-        if (registeredClientRepository == null) {
-            registeredClientRepository = getBean(httpSecurity, RegisteredClientRepository.class);
-            httpSecurity.setSharedObject(RegisteredClientRepository.class, registeredClientRepository);
-        }
-        return registeredClientRepository;
-    }
+	static String withMultipleIssuersPattern(String endpointUri) {
+		Assert.hasText(endpointUri, "endpointUri cannot be empty");
+		return endpointUri.startsWith("/") ? "/**" + endpointUri : "/**/" + endpointUri;
+	}
 
-    public static OAuth2AuthorizationService getAuthorizationService(HttpSecurity httpSecurity) {
-        OAuth2AuthorizationService authorizationService = httpSecurity.getSharedObject(OAuth2AuthorizationService.class);
-        if (authorizationService == null) {
-            authorizationService = getOptionalBean(httpSecurity, OAuth2AuthorizationService.class);
-            if (authorizationService == null) {
-                authorizationService = new InMemoryOAuth2AuthorizationService();
-            }
-            httpSecurity.setSharedObject(OAuth2AuthorizationService.class, authorizationService);
-        }
-        return authorizationService;
-    }
+	public static RegisteredClientRepository getRegisteredClientRepository(HttpSecurity httpSecurity) {
+		RegisteredClientRepository registeredClientRepository = httpSecurity
+			.getSharedObject(RegisteredClientRepository.class);
+		if (registeredClientRepository == null) {
+			registeredClientRepository = getBean(httpSecurity, RegisteredClientRepository.class);
+			httpSecurity.setSharedObject(RegisteredClientRepository.class, registeredClientRepository);
+		}
+		return registeredClientRepository;
+	}
 
-    public static OAuth2AuthorizationConsentService getAuthorizationConsentService(HttpSecurity httpSecurity) {
-        OAuth2AuthorizationConsentService authorizationConsentService = httpSecurity.getSharedObject(OAuth2AuthorizationConsentService.class);
-        if (authorizationConsentService == null) {
-            authorizationConsentService = getOptionalBean(httpSecurity, OAuth2AuthorizationConsentService.class);
-            if (authorizationConsentService == null) {
-                authorizationConsentService = new InMemoryOAuth2AuthorizationConsentService();
-            }
-            httpSecurity.setSharedObject(OAuth2AuthorizationConsentService.class, authorizationConsentService);
-        }
-        return authorizationConsentService;
-    }
+	public static OAuth2AuthorizationService getAuthorizationService(HttpSecurity httpSecurity) {
+		OAuth2AuthorizationService authorizationService = httpSecurity
+			.getSharedObject(OAuth2AuthorizationService.class);
+		if (authorizationService == null) {
+			authorizationService = getOptionalBean(httpSecurity, OAuth2AuthorizationService.class);
+			if (authorizationService == null) {
+				authorizationService = new InMemoryOAuth2AuthorizationService();
+			}
+			httpSecurity.setSharedObject(OAuth2AuthorizationService.class, authorizationService);
+		}
+		return authorizationService;
+	}
 
-    @SuppressWarnings("unchecked")
-    static OAuth2TokenGenerator<? extends OAuth2Token> getTokenGenerator(HttpSecurity httpSecurity) {
-        OAuth2TokenGenerator<? extends OAuth2Token> tokenGenerator = httpSecurity.getSharedObject(OAuth2TokenGenerator.class);
-        if (tokenGenerator == null) {
-            tokenGenerator = getOptionalBean(httpSecurity, OAuth2TokenGenerator.class);
-            if (tokenGenerator == null) {
-                JwtGenerator jwtGenerator = getJwtGenerator(httpSecurity);
-                OAuth2AccessTokenGenerator accessTokenGenerator = new OAuth2AccessTokenGenerator();
-                OAuth2TokenCustomizer<OAuth2TokenClaimsContext> accessTokenCustomizer = getAccessTokenCustomizer(httpSecurity);
-                if (accessTokenCustomizer != null) {
-                    accessTokenGenerator.setAccessTokenCustomizer(accessTokenCustomizer);
-                }
-                OAuth2RefreshTokenGenerator refreshTokenGenerator = new OAuth2RefreshTokenGenerator();
-                if (jwtGenerator != null) {
-                    tokenGenerator = new DelegatingOAuth2TokenGenerator(
-                            jwtGenerator, accessTokenGenerator, refreshTokenGenerator);
-                } else {
-                    tokenGenerator = new DelegatingOAuth2TokenGenerator(
-                            accessTokenGenerator, refreshTokenGenerator);
-                }
-            }
-            httpSecurity.setSharedObject(OAuth2TokenGenerator.class, tokenGenerator);
-        }
-        return tokenGenerator;
-    }
+	public static OAuth2AuthorizationConsentService getAuthorizationConsentService(HttpSecurity httpSecurity) {
+		OAuth2AuthorizationConsentService authorizationConsentService = httpSecurity
+			.getSharedObject(OAuth2AuthorizationConsentService.class);
+		if (authorizationConsentService == null) {
+			authorizationConsentService = getOptionalBean(httpSecurity, OAuth2AuthorizationConsentService.class);
+			if (authorizationConsentService == null) {
+				authorizationConsentService = new InMemoryOAuth2AuthorizationConsentService();
+			}
+			httpSecurity.setSharedObject(OAuth2AuthorizationConsentService.class, authorizationConsentService);
+		}
+		return authorizationConsentService;
+	}
 
-    private static JwtGenerator getJwtGenerator(HttpSecurity httpSecurity) {
-        JwtGenerator jwtGenerator = httpSecurity.getSharedObject(JwtGenerator.class);
-        if (jwtGenerator == null) {
-            JwtEncoder jwtEncoder = getJwtEncoder(httpSecurity);
-            if (jwtEncoder != null) {
-                jwtGenerator = new JwtGenerator(jwtEncoder);
-                OAuth2TokenCustomizer<JwtEncodingContext> jwtCustomizer = getJwtCustomizer(httpSecurity);
-                if (jwtCustomizer != null) {
-                    jwtGenerator.setJwtCustomizer(jwtCustomizer);
-                }
-                httpSecurity.setSharedObject(JwtGenerator.class, jwtGenerator);
-            }
-        }
-        return jwtGenerator;
-    }
+	@SuppressWarnings("unchecked")
+	static OAuth2TokenGenerator<? extends OAuth2Token> getTokenGenerator(HttpSecurity httpSecurity) {
+		OAuth2TokenGenerator<? extends OAuth2Token> tokenGenerator = httpSecurity
+			.getSharedObject(OAuth2TokenGenerator.class);
+		if (tokenGenerator == null) {
+			tokenGenerator = getOptionalBean(httpSecurity, OAuth2TokenGenerator.class);
+			if (tokenGenerator == null) {
+				JwtGenerator jwtGenerator = getJwtGenerator(httpSecurity);
+				OAuth2AccessTokenGenerator accessTokenGenerator = new OAuth2AccessTokenGenerator();
+				accessTokenGenerator.setAccessTokenCustomizer(getAccessTokenCustomizer(httpSecurity));
+				OAuth2RefreshTokenGenerator refreshTokenGenerator = new OAuth2RefreshTokenGenerator();
+				if (jwtGenerator != null) {
+					tokenGenerator = new DelegatingOAuth2TokenGenerator(jwtGenerator, accessTokenGenerator,
+							refreshTokenGenerator);
+				}
+				else {
+					tokenGenerator = new DelegatingOAuth2TokenGenerator(accessTokenGenerator, refreshTokenGenerator);
+				}
+			}
+			httpSecurity.setSharedObject(OAuth2TokenGenerator.class, tokenGenerator);
+		}
+		return tokenGenerator;
+	}
 
-    private static JwtEncoder getJwtEncoder(HttpSecurity httpSecurity) {
-        JwtEncoder jwtEncoder = httpSecurity.getSharedObject(JwtEncoder.class);
-        if (jwtEncoder == null) {
-            jwtEncoder = getOptionalBean(httpSecurity, JwtEncoder.class);
-            if (jwtEncoder == null) {
-                JWKSource<SecurityContext> jwkSource = getJwkSource(httpSecurity);
-                if (jwkSource != null) {
-                    jwtEncoder = new NimbusJwtEncoder(jwkSource);
-                }
-            }
-            if (jwtEncoder != null) {
-                httpSecurity.setSharedObject(JwtEncoder.class, jwtEncoder);
-            }
-        }
-        return jwtEncoder;
-    }
+	private static JwtGenerator getJwtGenerator(HttpSecurity httpSecurity) {
+		JwtGenerator jwtGenerator = httpSecurity.getSharedObject(JwtGenerator.class);
+		if (jwtGenerator == null) {
+			JwtEncoder jwtEncoder = getJwtEncoder(httpSecurity);
+			if (jwtEncoder != null) {
+				jwtGenerator = new JwtGenerator(jwtEncoder);
+				jwtGenerator.setJwtCustomizer(getJwtCustomizer(httpSecurity));
+				httpSecurity.setSharedObject(JwtGenerator.class, jwtGenerator);
+			}
+		}
+		return jwtGenerator;
+	}
 
-    @SuppressWarnings("unchecked")
-    static JWKSource<SecurityContext> getJwkSource(HttpSecurity httpSecurity) {
-        JWKSource<SecurityContext> jwkSource = httpSecurity.getSharedObject(JWKSource.class);
-        if (jwkSource == null) {
-            ResolvableType type = ResolvableType.forClassWithGenerics(JWKSource.class, SecurityContext.class);
-            jwkSource = getOptionalBean(httpSecurity, type);
-            if (jwkSource != null) {
-                httpSecurity.setSharedObject(JWKSource.class, jwkSource);
-            }
-        }
-        return jwkSource;
-    }
+	private static JwtEncoder getJwtEncoder(HttpSecurity httpSecurity) {
+		JwtEncoder jwtEncoder = httpSecurity.getSharedObject(JwtEncoder.class);
+		if (jwtEncoder == null) {
+			jwtEncoder = getOptionalBean(httpSecurity, JwtEncoder.class);
+			if (jwtEncoder == null) {
+				JWKSource<SecurityContext> jwkSource = getJwkSource(httpSecurity);
+				if (jwkSource != null) {
+					jwtEncoder = new NimbusJwtEncoder(jwkSource);
+				}
+			}
+			if (jwtEncoder != null) {
+				httpSecurity.setSharedObject(JwtEncoder.class, jwtEncoder);
+			}
+		}
+		return jwtEncoder;
+	}
 
-    private static OAuth2TokenCustomizer<JwtEncodingContext> getJwtCustomizer(HttpSecurity httpSecurity) {
-        ResolvableType type = ResolvableType.forClassWithGenerics(OAuth2TokenCustomizer.class, JwtEncodingContext.class);
-        return getOptionalBean(httpSecurity, type);
-    }
+	@SuppressWarnings("unchecked")
+	static JWKSource<SecurityContext> getJwkSource(HttpSecurity httpSecurity) {
+		JWKSource<SecurityContext> jwkSource = httpSecurity.getSharedObject(JWKSource.class);
+		if (jwkSource == null) {
+			ResolvableType type = ResolvableType.forClassWithGenerics(JWKSource.class, SecurityContext.class);
+			jwkSource = getOptionalBean(httpSecurity, type);
+			if (jwkSource != null) {
+				httpSecurity.setSharedObject(JWKSource.class, jwkSource);
+			}
+		}
+		return jwkSource;
+	}
 
-    private static OAuth2TokenCustomizer<OAuth2TokenClaimsContext> getAccessTokenCustomizer(HttpSecurity httpSecurity) {
-        ResolvableType type = ResolvableType.forClassWithGenerics(OAuth2TokenCustomizer.class, OAuth2TokenClaimsContext.class);
-        return getOptionalBean(httpSecurity, type);
-    }
+	private static OAuth2TokenCustomizer<JwtEncodingContext> getJwtCustomizer(HttpSecurity httpSecurity) {
+		final OAuth2TokenCustomizer<JwtEncodingContext> defaultJwtCustomizer = DefaultOAuth2TokenCustomizers
+			.jwtCustomizer();
+		ResolvableType type = ResolvableType.forClassWithGenerics(OAuth2TokenCustomizer.class,
+				JwtEncodingContext.class);
+		final OAuth2TokenCustomizer<JwtEncodingContext> jwtCustomizer = getOptionalBean(httpSecurity, type);
+		if (jwtCustomizer == null) {
+			return defaultJwtCustomizer;
+		}
+		return (context) -> {
+			defaultJwtCustomizer.customize(context);
+			jwtCustomizer.customize(context);
+		};
+	}
 
-    static AuthorizationServerSettings getAuthorizationServerSettings(HttpSecurity httpSecurity) {
-        AuthorizationServerSettings authorizationServerSettings = httpSecurity.getSharedObject(AuthorizationServerSettings.class);
-        if (authorizationServerSettings == null) {
-            authorizationServerSettings = getBean(httpSecurity, AuthorizationServerSettings.class);
-            httpSecurity.setSharedObject(AuthorizationServerSettings.class, authorizationServerSettings);
-        }
-        return authorizationServerSettings;
-    }
+	private static OAuth2TokenCustomizer<OAuth2TokenClaimsContext> getAccessTokenCustomizer(HttpSecurity httpSecurity) {
+		final OAuth2TokenCustomizer<OAuth2TokenClaimsContext> defaultAccessTokenCustomizer = DefaultOAuth2TokenCustomizers
+			.accessTokenCustomizer();
+		ResolvableType type = ResolvableType.forClassWithGenerics(OAuth2TokenCustomizer.class,
+				OAuth2TokenClaimsContext.class);
+		OAuth2TokenCustomizer<OAuth2TokenClaimsContext> accessTokenCustomizer = getOptionalBean(httpSecurity, type);
+		if (accessTokenCustomizer == null) {
+			return defaultAccessTokenCustomizer;
+		}
+		return (context) -> {
+			defaultAccessTokenCustomizer.customize(context);
+			accessTokenCustomizer.customize(context);
+		};
+	}
 
-    static <T> T getBean(HttpSecurity httpSecurity, Class<T> type) {
-        return httpSecurity.getSharedObject(ApplicationContext.class).getBean(type);
-    }
+	static AuthorizationServerSettings getAuthorizationServerSettings(HttpSecurity httpSecurity) {
+		AuthorizationServerSettings authorizationServerSettings = httpSecurity
+			.getSharedObject(AuthorizationServerSettings.class);
+		if (authorizationServerSettings == null) {
+			authorizationServerSettings = getBean(httpSecurity, AuthorizationServerSettings.class);
+			httpSecurity.setSharedObject(AuthorizationServerSettings.class, authorizationServerSettings);
+		}
+		return authorizationServerSettings;
+	}
 
-    @SuppressWarnings("unchecked")
-    static <T> T getBean(HttpSecurity httpSecurity, ResolvableType type) {
-        ApplicationContext context = httpSecurity.getSharedObject(ApplicationContext.class);
-        String[] names = context.getBeanNamesForType(type);
-        if (names.length == 1) {
-            return (T) context.getBean(names[0]);
-        }
-        if (names.length > 1) {
-            throw new NoUniqueBeanDefinitionException(type, names);
-        }
-        throw new NoSuchBeanDefinitionException(type);
-    }
+	static <T> T getBean(HttpSecurity httpSecurity, Class<T> type) {
+		return httpSecurity.getSharedObject(ApplicationContext.class).getBean(type);
+	}
 
-    static <T> T getOptionalBean(HttpSecurity httpSecurity, Class<T> type) {
-        Map<String, T> beansMap = BeanFactoryUtils.beansOfTypeIncludingAncestors(
-                httpSecurity.getSharedObject(ApplicationContext.class), type);
-        if (beansMap.size() > 1) {
-            throw new NoUniqueBeanDefinitionException(type, beansMap.size(),
-                    "Expected single matching bean of type '" + type.getName() + "' but found " +
-                            beansMap.size() + ": " + StringUtils.collectionToCommaDelimitedString(beansMap.keySet()));
-        }
-        return (!beansMap.isEmpty() ? beansMap.values().iterator().next() : null);
-    }
+	@SuppressWarnings("unchecked")
+	static <T> T getBean(HttpSecurity httpSecurity, ResolvableType type) {
+		ApplicationContext context = httpSecurity.getSharedObject(ApplicationContext.class);
+		String[] names = context.getBeanNamesForType(type);
+		if (names.length == 1) {
+			return (T) context.getBean(names[0]);
+		}
+		if (names.length > 1) {
+			throw new NoUniqueBeanDefinitionException(type, names);
+		}
+		throw new NoSuchBeanDefinitionException(type);
+	}
 
-    @SuppressWarnings("unchecked")
-    static <T> T getOptionalBean(HttpSecurity httpSecurity, ResolvableType type) {
-        ApplicationContext context = httpSecurity.getSharedObject(ApplicationContext.class);
-        String[] names = context.getBeanNamesForType(type);
-        if (names.length > 1) {
-            throw new NoUniqueBeanDefinitionException(type, names);
-        }
-        return names.length == 1 ? (T) context.getBean(names[0]) : null;
-    }
+	static <T> T getOptionalBean(HttpSecurity httpSecurity, Class<T> type) {
+		Map<String, T> beansMap = BeanFactoryUtils
+			.beansOfTypeIncludingAncestors(httpSecurity.getSharedObject(ApplicationContext.class), type);
+		if (beansMap.size() > 1) {
+			throw new NoUniqueBeanDefinitionException(type, beansMap.size(),
+					"Expected single matching bean of type '" + type.getName() + "' but found " + beansMap.size() + ": "
+							+ StringUtils.collectionToCommaDelimitedString(beansMap.keySet()));
+		}
+		return (!beansMap.isEmpty() ? beansMap.values().iterator().next() : null);
+	}
+
+	@SuppressWarnings("unchecked")
+	static <T> T getOptionalBean(HttpSecurity httpSecurity, ResolvableType type) {
+		ApplicationContext context = httpSecurity.getSharedObject(ApplicationContext.class);
+		String[] names = context.getBeanNamesForType(type);
+		if (names.length > 1) {
+			throw new NoUniqueBeanDefinitionException(type, names);
+		}
+		return (names.length == 1) ? (T) context.getBean(names[0]) : null;
+	}
 
 }

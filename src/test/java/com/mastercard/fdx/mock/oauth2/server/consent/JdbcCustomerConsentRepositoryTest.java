@@ -15,6 +15,8 @@ import java.sql.Timestamp;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class JdbcCustomerConsentRepositoryTest {
 
@@ -53,6 +55,18 @@ class JdbcCustomerConsentRepositoryTest {
     void testFindByConsentId_NonExisting() {
         CustomerConsent customerConsent = jdbcCustomerConsentRepository.findByConsentId("Consent_ID1");
         assertNull(customerConsent);
+    }
+
+    @Test
+    void persistentExpirationRemainsNullAcrossInsertAndUpdate() {
+        CustomerConsent consent = new CustomerConsent("persistent", DateTimeHelper.now(), null,
+                "persistent-code", "user", "account", "ACTIVE");
+        consent.setDurationType("PERSISTENT");
+        jdbcCustomerConsentRepository.save(consent);
+        assertNull(jdbcCustomerConsentRepository.findByAuthCode("persistent-code").getEndDate());
+        assertEquals("PERSISTENT", jdbcCustomerConsentRepository.findByConsentId("persistent").getDurationType());
+        jdbcCustomerConsentRepository.save(consent);
+        assertNull(jdbcCustomerConsentRepository.findByConsentId("persistent").getEndDate());
     }
 
     @Test
@@ -110,5 +124,53 @@ class JdbcCustomerConsentRepositoryTest {
         assertEquals(exp2.getEndDate(), res.getEndDate());
         assertEquals(exp2.getUserId(), res.getUserId());
         assertEquals(exp2.getAccountIds(), res.getAccountIds());
+        assertEquals("ACTIVE", res.getStatus());
+        assertNotNull(res.getUpdatedDate());
+    }
+
+    @Test
+    void testUpdateRevocationStoresRevocationDetails() {
+        Timestamp now = DateTimeHelper.now();
+        getCustomerConsent(now);
+        assertTrue(jdbcCustomerConsentRepository.updateRevocation(
+                "Consent_ID1", "REVOKED", now, "OTHER", "Call center request", "INDIVIDUAL"));
+        assertFalse(jdbcCustomerConsentRepository.updateRevocation(
+                "Consent_ID1", "REVOKED", now, "USER_ACTION", null, "DATA_RECIPIENT"),
+                "an already revoked consent must not transition or record a second event");
+
+        CustomerConsent revoked = jdbcCustomerConsentRepository.findByConsentId("Consent_ID1");
+        assertEquals("REVOKED", revoked.getStatus());
+        assertEquals(now, revoked.getUpdatedDate());
+        assertEquals("OTHER", revoked.getRevocationReason());
+        assertEquals("Call center request", revoked.getRevocationOtherReason());
+        assertEquals("INDIVIDUAL", revoked.getRevocationInitiator());
+
+        var events = jdbcCustomerConsentRepository.findRevocations("Consent_ID1");
+        assertEquals(1, events.size());
+        assertEquals("REVOKED", events.get(0).getStatus());
+        assertEquals("OTHER", events.get(0).getReason());
+        assertEquals("Call center request", events.get(0).getOtherReason());
+        assertEquals("INDIVIDUAL", events.get(0).getInitiator());
+        assertEquals(now, events.get(0).getUpdatedTime());
+        assertEquals(0, jdbcCustomerConsentRepository.findRevocations("unknown").size());
+    }
+
+    @Test
+    void testSaveAndLoadV65ConsentMetadata() {
+        Timestamp now = DateTimeHelper.now();
+        CustomerConsent consent = new CustomerConsent(
+                "Consent_V65", now, new Timestamp(now.getTime() + 86_400_000L),
+                "AUTH_CODE_V65", "USER_ID", "ACC1,ACC2", "ACTIVE",
+                "client-id", "fdx:accountbasic:read fdx:transactions:read",
+                "TIME_BOUND", 1, 30, null, null, null, null);
+
+        jdbcCustomerConsentRepository.save(consent);
+
+        CustomerConsent loaded = jdbcCustomerConsentRepository.findByConsentId("Consent_V65");
+        assertEquals("client-id", loaded.getClientId());
+        assertEquals(consent.getScopes(), loaded.getScopes());
+        assertEquals("TIME_BOUND", loaded.getDurationType());
+        assertEquals(1, loaded.getDurationPeriod());
+        assertEquals(30, loaded.getLookbackPeriod());
     }
 }
