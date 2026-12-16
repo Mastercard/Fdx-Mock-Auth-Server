@@ -2,6 +2,7 @@ package com.mastercard.fdx.mock.oauth2.server.helper;
 
 import com.mastercard.fdx.mock.oauth2.server.common.ApplicationConstant;
 import com.mastercard.fdx.mock.oauth2.server.utils.RequestWrapper;
+import com.mastercard.fdx.mock.oauth2.server.consent.ConsentDurationRequest;
 import com.nimbusds.jwt.JWTClaimsSet;
 import com.nimbusds.oauth2.sdk.PushedAuthorizationRequest;
 import jakarta.servlet.http.HttpServletRequest;
@@ -25,6 +26,18 @@ public class AuthorizeParamHelper {
         setRequestParam(request, OAuth2ParameterNames.STATE, claims);
         setRequestParam(request, OAuth2ParameterNames.SCOPE, claims);
         setRequestParam(request, ApplicationConstant.OAUTH2_PARAM_REQUEST, par.getAuthorizationRequest().getRequestObject().serialize());
+        if (par.getAuthorizationRequest().getAuthorizationDetails() != null) {
+            net.minidev.json.JSONArray array = new net.minidev.json.JSONArray();
+            par.getAuthorizationRequest().getAuthorizationDetails().forEach(detail -> array.add(detail.toJSONObject()));
+            String details = array.toJSONString();
+            String original = request.getParameter(ConsentDurationRequest.AUTHORIZATION_DETAILS);
+            java.util.Map<String, Object> parameters = new java.util.HashMap<>();
+            parameters.put("request", par.getAuthorizationRequest().getRequestObject().serialize());
+            if (original != null) parameters.put(ConsentDurationRequest.AUTHORIZATION_DETAILS, original);
+            ConsentDurationRequest.from(parameters);
+            setRequestParam(request, ConsentDurationRequest.AUTHORIZATION_DETAILS,
+                    original != null ? original : details);
+        }
     }
 
     private static void setRequestParam(HttpServletRequest request, String paramName, JWTClaimsSet claims) throws java.text.ParseException {
@@ -34,10 +47,8 @@ public class AuthorizeParamHelper {
 
     private static void setRequestParam(HttpServletRequest request, String paramName, String paramValue) {
         if (StringUtils.hasText(paramValue)) {
-            String prevVal = request.getParameter(paramName);
             request.getParameterMap().put(paramName, ArrayUtils.toArray(paramValue));
-
-            log.info("Adding Authorize ParamName: [" + paramName + "], PrevVal: [" + prevVal + "] - NewVal: [" + paramValue + "].");
+            log.debug("Adding authorization parameter: {}", paramName);
         }
     }
 }

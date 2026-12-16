@@ -80,6 +80,23 @@ class AuthorizationValidatorServiceTest {
     }
 
     @Test
+    void testAccessTokenRequiresBearerAuthorizationHeader() throws Exception {
+        String issuer = "https://mybank.authserver.com";
+        JWK signingKey = Jwks.generateRSAJwk("DHJWK-ID", KeyUse.SIGNATURE, JWSAlgorithm.PS256);
+        RemoteJWKSet<SecurityContext> keySet = Mockito.mock(RemoteJWKSet.class);
+        when(keySet.get(any(), any())).thenReturn(List.of(signingKey));
+        when(appProps.getAuthServerBaseUrl()).thenReturn(issuer);
+        when(appProps.getAuthServerJwksUriPath()).thenReturn("/jwks");
+        when(remoteJWKSSetHelper.getRemoteJWKSet(anyString())).thenReturn(keySet);
+
+        String token = generateSignedAccessToken(signingKey, "CLIENT_ID", issuer);
+
+        authorizationValidatorService.validateAccessToken("Bearer " + token);
+        assertThrows(com.nimbusds.oauth2.sdk.ParseException.class,
+                () -> authorizationValidatorService.validateAccessToken(token));
+    }
+
+    @Test
     void testIssuerMismatch() throws RemoteKeySourceException {
 
         String clientId = "c6327f87-687a-4369-99a4-eaacd3bb8210";

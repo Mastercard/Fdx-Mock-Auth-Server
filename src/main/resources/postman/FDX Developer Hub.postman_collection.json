@@ -75,7 +75,18 @@
 							"type": "noauth"
 						},
 						"method": "POST",
-						"header": [],
+						"header": [
+							{
+								"key": "Authorization",
+								"value": "Bearer {{accessToken}}",
+								"type": "text"
+							},
+							{
+								"key": "x-fapi-interaction-id",
+								"value": "{{$guid}}",
+								"type": "text"
+							}
+						],
 						"body": {
 							"mode": "raw",
 							"raw": "{\r\n\"client_name\": \"11TestName1221\",\r\n\"redirect_uris\": [\"{{redirectUrl}}\"],\r\n\"jwks_uri\": \"https://www.jsonkeeper.com/b/3FJT\",\r\n\"scope\": \"client.create client.read fdx:transactions:read fdx:accountbasic:read openid fdx:customerpersonal:read fdx:accountdetailed:read fdx:investments:read fdx:paymentsupport:read fdx:accountpayments:read fdx:bills:read fdx:images:read fdx:rewards:read fdx:tax:read fdx:statements:read fdx:customercontact:read\",\r\n\"token_endpoint_auth_method\": \"private_key_jwt\",\r\n\"token_endpoint_auth_signing_alg\": \"PS256\",\r\n\"grant_types\": [\r\n    \"client_credentials\",\r\n    \"authorization_code\",\r\n    \"refresh_token\"\r\n],\r\n\"response_types\": [\r\n    \"code\"\r\n],\r\n\"id_token_signed_response_alg\": \"PS256\",\r\n\"id_token_encrypted_response_alg\": \"RSA-OAEP\",\r\n\"id_token_encrypted_response_enc\": \"A256GCM\",\r\n\"request_object_signing_alg\": \"PS256\"\r\n}",
@@ -233,7 +244,13 @@
 							]
 						},
 						"method": "PUT",
-						"header": [],
+						"header": [
+							{
+								"key": "x-fapi-interaction-id",
+								"value": "{{$guid}}",
+								"type": "text"
+							}
+						],
 						"body": {
 							"mode": "raw",
 							"raw": "{\r\n\"client_name\": \"11TestName12211112\",\r\n\"redirect_uris\": [\"https://oauth.pstmn.io/v1/browser-callback\"],\r\n\"jwks_uri\": \"https://www.jsonkeeper.com/b/3FJT\",\r\n\"scope\": \"client.create client.read\",\r\n\"token_endpoint_auth_method\": \"private_key_jwt\",\r\n\"token_endpoint_auth_signing_alg\": \"PS256\",\r\n\"grant_types\": [\r\n    \"client_credentials\",\r\n    \"authorization_code\",\r\n    \"refresh_token\"\r\n],\r\n\"response_types\": [\r\n    \"code\"\r\n],\r\n\"id_token_signed_response_alg\": \"PS256\",\r\n\"id_token_encrypted_response_alg\": \"RSA-OAEP\",\r\n\"id_token_encrypted_response_enc\": \"A256GCM\",\r\n\"request_object_signing_alg\": \"PS256\"\r\n}",
@@ -272,7 +289,13 @@
 							]
 						},
 						"method": "GET",
-						"header": [],
+						"header": [
+							{
+								"key": "x-fapi-interaction-id",
+								"value": "{{$guid}}",
+								"type": "text"
+							}
+						],
 						"url": {
 							"raw": "{{host}}/fdx/v6/register/{{clientId}}",
 							"host": [
@@ -303,6 +326,11 @@
 						},
 						"method": "DELETE",
 						"header": [
+							{
+								"key": "x-fapi-interaction-id",
+								"value": "{{$guid}}",
+								"type": "text"
+							},
 							{
 								"key": "Authorization",
 								"value": "{{dataholderDcrAccessToken}}",
@@ -525,6 +553,7 @@
 								{
 									"key": "authorization_details",
 									"value": "[{\"type\":\"fdx_v1.0\",\"consentRequest\":{\"durationType\":\"ONE_TIME\",\"lookbackPeriod\":60,\"resources\":[{\"resourceType\":\"ACCOUNT\",\"dataClusters\":[\"ACCOUNT_DETAILED\",\"TRANSACTIONS\",\"STATEMENTS\"]}]}}]",
+									"description": "Actual consent duration, distinct from recipient registration duration_type. ONE_TIME uses the existing five-minute/no-refresh authorization window (not consumption-on-read). Use PERSISTENT without durationPeriod for no grant expiry; use TIME_BOUND with positive integer durationPeriod in days (e.g. 30). If also present in the signed request authorization_details claim, consent duration metadata must agree.",
 									"type": "text"
 								}
 							]
@@ -737,6 +766,12 @@
 									"disabled": true
 								},
 								{
+									"key": "authorization_details",
+									"value": "[{\"type\":\"fdx_v1.0\",\"consentRequest\":{\"durationType\":\"TIME_BOUND\",\"durationPeriod\":30,\"lookbackPeriod\":60}}]",
+									"description": "Enable this optional ordinary-OAuth RAR example. Postman URL-encodes the JSON array. Change to PERSISTENT or ONE_TIME and remove durationPeriod for those types. Alternatively place the array in the signed request authorization_details claim; conflicting sources are rejected. Disabled preserves the bounded TIME_BOUND default.",
+									"disabled": true
+								},
+								{
 									"key": "code_challenge",
 									"value": "{{pkce_code_challenge}}"
 								},
@@ -856,7 +891,7 @@
 								},
 								{
 									"key": "code",
-									"value": "LvK-fwhBtMxV0fZRDIVnoRZWLx5Ln5QqsON3U6qPCubky9iCLitSTfgNlGayxG7UY2QZyKxGsvO6rvlQnHR155f50Tp6RkWGBC3pBY97IF3_aEmLf3Tc2BdGaABvx1s0",
+									"value": "{{authorizationCode}}",
 									"type": "text"
 								},
 								{
@@ -1835,13 +1870,13 @@
 							}
 						},
 						"url": {
-							"raw": "{{resource_host}}/consent/c342efa2-ada6-4b98-b73b-57f708d7a63f",
+							"raw": "{{resource_host}}/consent/{{internalConsentId}}",
 							"host": [
 								"{{resource_host}}"
 							],
 							"path": [
 								"consent",
-								"c342efa2-ada6-4b98-b73b-57f708d7a63f"
+								"{{internalConsentId}}"
 							]
 						}
 					},
@@ -1871,13 +1906,13 @@
 							}
 						},
 						"url": {
-							"raw": "{{resource_host}}/consent/c342efa2-ada6-4b98-b73b-57f708d7a63f",
+							"raw": "{{resource_host}}/consent/{{internalConsentId}}",
 							"host": [
 								"{{resource_host}}"
 							],
 							"path": [
 								"consent",
-								"c342efa2-ada6-4b98-b73b-57f708d7a63f"
+								"{{internalConsentId}}"
 							]
 						}
 					},
@@ -1902,7 +1937,7 @@
 						],
 						"body": {
 							"mode": "raw",
-							"raw": "{\r\n    \"userId\":\"fdxuser1\",\r\n    \"password\":\"password\"\r\n}",
+							"raw": "{\r\n    \"userId\":\"{{collectionUserId}}\",\r\n    \"password\":\"password\"\r\n}",
 							"options": {
 								"raw": {
 									"language": "json"
@@ -1933,13 +1968,13 @@
 							}
 						],
 						"url": {
-							"raw": "{{resource_host}}/user/fdxuser",
+							"raw": "{{resource_host}}/user/{{collectionUserId}}",
 							"host": [
 								"{{resource_host}}"
 							],
 							"path": [
 								"user",
-								"fdxuser"
+								"{{collectionUserId}}"
 							]
 						}
 					},
@@ -1960,7 +1995,12 @@
 						"header": [
 							{
 								"key": "Authorization",
-								"value": "{{accessToken}}",
+								"value": "Bearer {{accessToken}}",
+								"type": "text"
+							},
+							{
+								"key": "x-fapi-interaction-id",
+								"value": "{{$guid}}",
 								"type": "text"
 							}
 						],
@@ -1989,7 +2029,61 @@
 						"header": [
 							{
 								"key": "Authorization",
-								"value": "{{accessToken}}",
+								"value": "Bearer {{accessToken}}",
+								"type": "text"
+							},
+							{
+								"key": "x-fapi-interaction-id",
+								"value": "{{$guid}}",
+								"type": "text"
+							},
+							{
+								"key": "Content-Type",
+								"value": "application/json",
+								"type": "text"
+							}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n    \"reason\": \"USER_ACTION\",\n    \"initiator\": \"INDIVIDUAL\"\n}",
+							"options": {
+								"raw": {
+									"language": "json"
+								}
+							}
+						},
+						"url": {
+							"raw": "{{host}}/fdx/v6/consents/{{consentId}}/revocation",
+							"host": [
+								"{{host}}"
+							],
+							"path": [
+								"fdx",
+								"v6",
+								"consents",
+								"{{consentId}}",
+								"revocation"
+							]
+						}
+					},
+					"response": []
+				},
+				{
+					"name": "get consent revocation history",
+					"request": {
+						"auth": {
+							"type": "noauth"
+						},
+						"method": "GET",
+						"header": [
+							{
+								"key": "Authorization",
+								"value": "Bearer {{accessToken}}",
+								"type": "text"
+							},
+							{
+								"key": "x-fapi-interaction-id",
+								"value": "{{$guid}}",
 								"type": "text"
 							}
 						],
@@ -2030,7 +2124,7 @@
 						],
 						"body": {
 							"mode": "raw",
-							"raw": "[\n    {\n        \"accountId\": \"10002\",\n        \"accountCategory\": \"DEPOSIT_ACCOUNT\",\n        \"accountType\": \"CHECKING\",\n        \"displayName\": \"******3223\",\n        \"status\": \"OPEN\",\n        \"productName\": \"Cash Management\",\n        \"currency\": {\n            \"currencyRate\": null,\n            \"currencyCode\": \"USD\",\n            \"originalCurrencyCode\": \"USD\"\n        },\n        \"interestYtd\": 14.15,\n        \"maturityDate\": \"2020-11-09T00:00:00.000-0500\",\n        \"annualPercentageYield\": 0.45,\n        \"description\": \"My Checking Acc XXXX3223\",\n        \"nickname\": \"My Checking Acc XXXX3223\",\n        \"lineOfBusiness\": \"RETAIL\",\n        \"accountNumber\": \"7000003223\",\n        \"accountNumberDisplay\": \"CHECKING\",\n        \"routingTransitNumber\": \"256074974\",\n        \"balanceType\": \"ASSET\",\n        \"lastActivityDate\": \"2020-11-09T00:00:00.000-0500\",\n        \"transactionsIncluded\": false,\n        \"balanceAsOf\": \"2020-12-07T01:06:15.649-0500\",\n        \"currentBalance\": 4984.46,\n        \"availableBalance\": 4984.46,\n        \"openingDayBalance\": 500,\n        \"fiAttributes\": [\n            {\n                \"name\": \"interestPaidLastYear\",\n                \"value\": \"14.08\"\n            },\n            {\n                \"name\": \"interestPayoutFrequency\",\n                \"value\": \"Annually (And At Maturity)\"\n            }\n        ]\n    }\n]",
+							"raw": "[\n    {\n        \"accountId\": \"10002\",\n        \"accountCategory\": \"DEPOSIT_ACCOUNT\",\n        \"accountType\": \"CHECKING\",\n        \"displayName\": \"******3223\",\n        \"status\": \"OPEN\",\n        \"productName\": \"Cash Management\",\n        \"currency\": {\n            \"currencyRate\": null,\n            \"currencyCode\": \"USD\",\n            \"originalCurrencyCode\": \"USD\"\n        },\n        \"interestYtd\": 14.15,\n        \"maturityDate\": \"2020-11-09T00:00:00.000-05:00\",\n        \"annualPercentageYield\": 0.45,\n        \"description\": \"My Checking Acc XXXX3223\",\n        \"nickname\": \"My Checking Acc XXXX3223\",\n        \"lineOfBusiness\": \"RETAIL\",\n        \"accountNumber\": \"7000003223\",\n        \"accountNumberDisplay\": \"CHECKING\",\n        \"routingTransitNumber\": \"256074974\",\n        \"balanceType\": \"ASSET\",\n        \"lastActivityDate\": \"2020-11-09T00:00:00.000-05:00\",\n        \"transactionsIncluded\": false,\n        \"balanceAsOf\": \"2020-12-07T01:06:15.649-05:00\",\n        \"currentBalance\": 4984.46,\n        \"availableBalance\": 4984.46,\n        \"openingDayBalance\": 500,\n        \"fiAttributes\": [\n            {\n                \"name\": \"interestPaidLastYear\",\n                \"value\": \"14.08\"\n            },\n            {\n                \"name\": \"interestPayoutFrequency\",\n                \"value\": \"Annually (And At Maturity)\"\n            }\n        ]\n    }\n]",
 							"options": {
 								"raw": {
 									"language": "json"
@@ -2038,7 +2132,7 @@
 							}
 						},
 						"url": {
-							"raw": "{{resource_host}}/upload/addAccount?accountCategory=DEPOSIT_ACCOUNT&userId=fdxuser1",
+							"raw": "{{resource_host}}/upload/addAccount?accountCategory=DEPOSIT_ACCOUNT&userId={{collectionUserId}}",
 							"host": [
 								"{{resource_host}}"
 							],
@@ -2053,7 +2147,7 @@
 								},
 								{
 									"key": "userId",
-									"value": "fdxuser1"
+									"value": "{{collectionUserId}}"
 								}
 							]
 						}
@@ -2105,7 +2199,24 @@
 			"script": {
 				"type": "text/javascript",
 				"exec": [
-					""
+					"const url = pm.request.url.toString();",
+					"if (pm.info.requestName.endsWith('SaveUser')) pm.environment.set('collectionUserId', 'postman-' + pm.variables.replaceIn('{{$guid}}'));",
+					"if (url.includes('/fdx/v6/')) {",
+					"    pm.request.headers.upsert({ key: 'x-fapi-interaction-id', value: pm.variables.replaceIn('{{$guid}}') });",
+					"    if (url.includes('/consents/')) pm.request.headers.upsert({ key: 'Authorization', value: 'Bearer ' + pm.variables.get('accessToken') });",
+					"    else if (url.includes('/accounts')) pm.request.headers.upsert({ key: 'Authorization', value: 'Bearer ' + pm.variables.get('authorize_token') });",
+					"    else if (url.endsWith('/register') && pm.request.method === 'POST') pm.request.headers.upsert({ key: 'Authorization', value: 'Bearer ' + pm.variables.get('dataholderDcrAccessToken') });",
+					"}",
+					"if (url.includes('/upload/addAccount') && pm.request.body && pm.request.body.raw) {",
+					"    pm.environment.set('uploadAccountId', 'postman-upload-' + pm.variables.replaceIn('{{$guid}}'));",
+					"    const accounts = JSON.parse(pm.request.body.raw);",
+					"    accounts.forEach(account => { account.accountId = pm.environment.get('uploadAccountId'); ['maturityDate', 'lastActivityDate'].forEach(key => { if (account[key]) account[key] = account[key].slice(0, 10); }); if (account.balanceAsOf) account.balanceAsOf = new Date(account.balanceAsOf).toISOString(); });",
+					"    pm.request.body.update(JSON.stringify(accounts));",
+					"}",
+					"if (url.includes('/upload/addTransactions') && pm.environment.get('uploadAccountId')) {",
+					"    const transactions = JSON.parse(pm.request.body.raw); transactions.forEach(transaction => transaction.accountId = pm.environment.get('uploadAccountId'));",
+					"    pm.request.body.update(JSON.stringify(transactions));",
+					"}"
 				]
 			}
 		},
@@ -2114,7 +2225,18 @@
 			"script": {
 				"type": "text/javascript",
 				"exec": [
-					""
+					"const url = pm.request.url.toString();",
+					"if (url.includes('/fdx/v6/')) {",
+					"    const expected = pm.request.method === 'DELETE' || url.endsWith('/revocation') && pm.request.method === 'PUT' ? 204 : url.endsWith('/register') && pm.request.method === 'POST' ? 201 : 200;",
+					"    pm.test('FDX response status', () => pm.response.to.have.status(expected));",
+					"    pm.test('Interaction ID echoed', () => pm.expect(pm.response.headers.get('x-fapi-interaction-id')).to.equal(pm.request.headers.get('x-fapi-interaction-id')));",
+					"    if (expected === 204) pm.test('No content', () => pm.expect(pm.response.text()).to.equal(''));",
+					"    else if (pm.response.headers.get('Content-Type') && pm.response.headers.get('Content-Type').includes('application/pdf')) pm.test('PDF payload', () => pm.expect(pm.response.text().slice(0, 5)).to.equal('%PDF-'));",
+					"    else pm.test('JSON payload', () => { const body = pm.response.json(); pm.expect(body).to.be.an('object'); if (body.page) pm.expect(body.page.totalElements).to.be.a('number'); });",
+					"    if (expected === 200 && /\\/fdx\\/v6\\/consents\\/[^/?]+(?:\\?|$)/.test(url)) pm.test('Consent status and links follow FDX v6.5', () => { const grant = pm.response.json(); pm.expect(['ACTIVE', 'EXPIRED', 'REVOKED']).to.include(grant.status); pm.expect(grant.links).to.be.an('array').that.is.not.empty; grant.links.forEach(link => pm.expect(link.href).to.be.a('string')); });",
+					"    if (expected === 200 && /\\/fdx\\/v6\\/consents\\/[^/?]+\\/revocation(?:\\?|$)/.test(url)) pm.test('Revocation history is a list of lifecycle events', () => { const history = pm.response.json(); pm.expect(history.revocations).to.be.an('array'); history.revocations.forEach(event => { pm.expect(event.status).to.equal('REVOKED'); pm.expect(event.updatedTime).to.match(/Z$|[+-]\\d{2}:\\d{2}$/); }); });",
+					"}",
+					"if (pm.info.requestName.endsWith('Register Consent') && pm.response.code === 200) pm.environment.set('internalConsentId', pm.response.json().consentId);"
 				]
 			}
 		}

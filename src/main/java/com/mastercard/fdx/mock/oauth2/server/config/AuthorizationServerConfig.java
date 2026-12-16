@@ -4,8 +4,11 @@ import com.github.openjson.JSONException;
 import com.mastercard.fdx.mock.oauth2.server.common.ApplicationConstant;
 import com.mastercard.fdx.mock.oauth2.server.consent.CustomerConsent;
 import com.mastercard.fdx.mock.oauth2.server.consent.CustomerConsentRepository;
+import com.mastercard.fdx.mock.oauth2.server.consent.ConsentDurationRequest;
 import com.mastercard.fdx.mock.oauth2.server.consent.JdbcCustomerConsentRepository;
 import com.mastercard.fdx.mock.oauth2.server.customizer.OidcProviderConfigurationCustomizer;
+import com.mastercard.fdx.mock.oauth2.server.repository.OAuth2RegisteredClientRepository;
+import com.mastercard.fdx.mock.oauth2.server.entity.OAuth2RegisteredClientFDX;
 import com.mastercard.fdx.mock.oauth2.server.filter.InjectAuthorizeParamsFilter;
 import com.mastercard.fdx.mock.oauth2.server.filter.PARInjectAuthorizeParamsFilter;
 import com.mastercard.fdx.mock.oauth2.server.par.JdbcPushAuthorizationRequestRepository;
@@ -90,7 +93,11 @@ public class AuthorizationServerConfig {
 	@Autowired
 	ApplicationProperties props;
 
+	@Autowired
+	OAuth2RegisteredClientRepository fdxClientRepository;
+
 	private CustomerConsentRepository customerConsentRepository;
+
 
 	/**
 	 * Below method has different customisations like callback, oidc well known, jwk timeout, etc.
@@ -184,20 +191,96 @@ public class AuthorizationServerConfig {
 	}
 
 	private void saveCustomerConsentDetails(HttpServletRequest request, Authentication authentication, OAuth2AuthorizationCodeRequestAuthenticationToken authorizationCodeRequestAuthentication) {
-		String consentId = request.getParameterMap().get("consentId")[0];
-		String endDate = request.getParameterMap().get("endDate")[0];
-		String accountIds = request.getParameterMap().get("accountIds")[0];
+		String consentId = request.getParameter("consentId");
+		String endDate = request.getParameter("endDate");
+		String accountIds = request.getParameter("accountIds");
+		if (!StringUtils.hasText(consentId) || !StringUtils.hasText(accountIds)) {
+			throw new org.springframework.security.oauth2.core.OAuth2AuthenticationException(
+					new org.springframework.security.oauth2.core.OAuth2Error("invalid_request",
+							"consentId and accountIds are required to persist consent", null));
+		}
+		String clientId = request.getParameter(OAuth2ParameterNames.CLIENT_ID);
+		OAuth2RegisteredClientFDX clientMetadata = clientId == null ? null
+				: fdxClientRepository.findById(clientId).orElse(null);
+		Integer lookbackPeriod = parseInteger(clientMetadata == null ? null : clientMetadata.getLookbackPeriod());
+		var authorization = appCtx.getBean(OAuth2AuthorizationService.class).findByToken(
+				authorizationCodeRequestAuthentication.getAuthorizationCode().getTokenValue(),
+				new org.springframework.security.oauth2.server.authorization.OAuth2TokenType(OAuth2ParameterNames.CODE));
+		if (authorization == null) {
+			throw new org.springframework.security.oauth2.core.OAuth2AuthenticationException(
+					new org.springframework.security.oauth2.core.OAuth2Error("invalid_request",
+							"No matching authorization found for the issued code", null));
+		}
+		org.springframework.security.oauth2.core.endpoint.OAuth2AuthorizationRequest original =
+				authorization.getAttribute(org.springframework.security.oauth2.core.endpoint.OAuth2AuthorizationRequest.class.getName());
+		// Fail-closed: the stored authorization must carry its originating OAuth2AuthorizationRequest.
+		// Mirrors the null guard in AccountConsentService.durationForAuthorization and prevents an NPE
+		// in ConsentDurationRequest.from(original) -> original.getAdditionalParameters().
+		if (original == null) {
+			throw new org.springframework.security.oauth2.core.OAuth2AuthenticationException(
+					new org.springframework.security.oauth2.core.OAuth2Error("invalid_request",
+							"No originating authorization request found for the issued code", null));
+		}
+		ConsentDurationRequest duration = ConsentDurationRequest.from(original);
+		long now = System.currentTimeMillis();
+		CustomerConsent previous = customerConsentRepository.findByConsentId(consentId);
+		if (previous != null && "REVOKED".equalsIgnoreCase(previous.getStatus())) {
+			throw new org.springframework.security.oauth2.core.OAuth2AuthenticationException(
+					new org.springframework.security.oauth2.core.OAuth2Error("invalid_grant",
+							"A revoked consent cannot be re-granted", null));
+		}
+		long grantedAt = previous == null || previous.getCreatedDate() == null
+				? now : previous.getCreatedDate().getTime();
+		Timestamp expirationTime = null;
+		Integer durationPeriod = null;
+		if (!"PERSISTENT".equals(duration.durationType())) {
+			if (!StringUtils.hasText(endDate)) {
+				throw new org.springframework.security.oauth2.core.OAuth2AuthenticationException(
+						new org.springframework.security.oauth2.core.OAuth2Error("invalid_request",
+								"A sharing end date is required for a non-persistent consent", null));
+			}
+			long expires = Long.parseLong(endDate);
+			long maximumSeconds = duration.sharingSeconds(
+					com.mastercard.fdx.mock.oauth2.server.utils.OAuth2AuthorizationRequestUtils.MAX_SHARING_DURATION);
+			expirationTime = new Timestamp(Math.min(expires, now + maximumSeconds * 1000L));
+			if ("TIME_BOUND".equals(duration.durationType()) && duration.durationPeriod() != null) {
+				expirationTime = new Timestamp(Math.min(expirationTime.getTime(),
+						grantedAt + java.util.concurrent.TimeUnit.DAYS.toMillis(duration.durationPeriod())));
+			}
+			if (expirationTime.getTime() <= now) {
+				throw new org.springframework.security.oauth2.core.OAuth2AuthenticationException(
+						new org.springframework.security.oauth2.core.OAuth2Error("invalid_request",
+								"The requested sharing period has already expired", null));
+			}
+			if ("TIME_BOUND".equals(duration.durationType())) {
+				durationPeriod = (int) Math.ceil((expirationTime.getTime() - grantedAt) / 86_400_000.0);
+			}
+		}
+		if (duration.lookbackPeriod() != null) lookbackPeriod = duration.lookbackPeriod();
 
 		CustomerConsent customerConsent = new CustomerConsent(
 				consentId,
-				new Timestamp(System.currentTimeMillis()),
-				new Timestamp(Long.parseLong(endDate)),
+				new Timestamp(grantedAt),
+				expirationTime,
 				authorizationCodeRequestAuthentication.getAuthorizationCode().getTokenValue(),
 				authentication.getName(),
 				accountIds,
-				"Active");
+				"ACTIVE",
+				clientId,
+				String.join(" ", authorizationCodeRequestAuthentication.getScopes()),
+				duration.durationType(),
+				durationPeriod,
+				lookbackPeriod,
+				null,
+				null,
+				null,
+				null);
 
 		customerConsentRepository.save(customerConsent);
+	}
+
+	private Integer parseInteger(String value) {
+		return StringUtils.hasText(value) ? Integer.valueOf(value) : null;
 	}
 
 	@Bean
@@ -282,6 +365,7 @@ public class AuthorizationServerConfig {
 				headers.put("typ", "at+jwt");
 				list.putAll(headers);
 			});
+			context.getClaims().claim("client_id", context.getRegisteredClient().getClientId());
 			addConsentClaims(context);
 		};
 	}
@@ -292,11 +376,22 @@ public class AuthorizationServerConfig {
 
 			String authCode = context.getAuthorization().getToken(OAuth2AuthorizationCode.class).getToken().getTokenValue();
 			CustomerConsent customerConsent = customerConsentRepository.findByAuthCode(authCode);
-			if (customerConsent != null) {
-				// Add to all TokenTypes (Access, Id and Refresh)
-				context.getClaims().claim(ApplicationConstant.FDX_CONSENT_ID, customerConsent.getConsentId());
+			if (customerConsent == null || "REVOKED".equalsIgnoreCase(customerConsent.getStatus())
+					|| customerConsent.getEndDate() == null && !"PERSISTENT".equals(customerConsent.getDurationType())
+					|| customerConsent.getEndDate() != null
+					&& customerConsent.getEndDate().getTime() <= System.currentTimeMillis()) {
+				throw new org.springframework.security.oauth2.core.OAuth2AuthenticationException(
+						new org.springframework.security.oauth2.core.OAuth2Error("invalid_grant",
+								"An active consent is required", null));
+			}
+			// customerConsent is guaranteed non-null here (the guard above throws otherwise).
+			// Add to all TokenTypes (Access, Id and Refresh)
+			context.getClaims().claim(ApplicationConstant.FDX_CONSENT_ID, customerConsent.getConsentId());
+			if (customerConsent.getEndDate() != null) {
 				context.getClaims().claim(ApplicationConstant.SHARING_EXPIRES_AT,
 						(customerConsent.getEndDate().getTime() / 1000l));
+			}
+			if (customerConsent.getAccountIds() != null && !customerConsent.getAccountIds().isBlank()) {
 				context.getClaims().claim(ApplicationConstant.ACCOUNT_ID, customerConsent.getAccountIds().split(","));
 			}
 		}

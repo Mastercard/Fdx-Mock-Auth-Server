@@ -47,6 +47,11 @@ public class OAuth2AuthorizationRequestUtils {
     }
 
     public static boolean isOneTimeConsentRequest(OAuth2AuthorizationRequest authorizationRequest) {
+        if (com.mastercard.fdx.mock.oauth2.server.consent.ConsentDurationRequest
+                .hasFdxConsentRequest(authorizationRequest.getAdditionalParameters())) {
+            return "ONE_TIME".equals(com.mastercard.fdx.mock.oauth2.server.consent.ConsentDurationRequest
+                    .from(authorizationRequest).durationType());
+        }
         long sharingDuration = OAuth2AuthorizationRequestUtils.getSharingDuration(authorizationRequest);
         if (sharingDuration == 0) {
             log.debug("isOneTimeConsentRequest(): TRUE");

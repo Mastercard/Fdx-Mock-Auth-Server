@@ -2,9 +2,12 @@ package com.mastercard.fdx.mock.oauth2.server.utils;
 
 import com.nimbusds.jose.JOSEException;
 import com.nimbusds.jose.JWSAlgorithm;
+import com.nimbusds.jose.jwk.Curve;
+import com.nimbusds.jose.jwk.ECKey;
 import com.nimbusds.jose.jwk.JWK;
 import com.nimbusds.jose.jwk.KeyType;
 import com.nimbusds.jose.jwk.KeyUse;
+import com.nimbusds.jose.jwk.gen.ECKeyGenerator;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -131,6 +134,21 @@ class JwksTest {
 
 		String signedPayload = Jwks.sign(jwk, "payload");
 		assertTrue(Jwks.verify(jwk, signedPayload));
+	}
+
+	@Test
+	void testGenerateEcJwkFromGeneratedKey() throws JOSEException {
+		ECKey ec = new ECKeyGenerator(Curve.P_256).keyID("kid-ec").generate();
+		JWK generated = Jwks.generateJwk(KeyUse.SIGNATURE, JWSAlgorithm.ES256, ec);
+		assertNotNull(generated);
+		assertEquals(KeyType.EC, generated.getKeyType());
+	}
+
+	@Test
+	void testVerifyRejectsTamperedToken() {
+		JWK jwk = Jwks.generateRSAJwk();
+		String signedPayload = Jwks.sign(jwk, "payload");
+		assertFalse(Jwks.verify(jwk, signedPayload + "tampered"));
 	}
 
 }

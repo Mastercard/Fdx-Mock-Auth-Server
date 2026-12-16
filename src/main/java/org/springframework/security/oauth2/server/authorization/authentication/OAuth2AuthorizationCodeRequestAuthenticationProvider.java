@@ -1,5 +1,6 @@
 /*
- * Copyright 2020-2022 the original author or authors.
+ * Copyright 2020-2024 the original author or authors.
+ * Modified by Mastercard (2024-2026) for the FDX v6.5 mock server; see NOTICE.md for details.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -15,6 +16,19 @@
  */
 package org.springframework.security.oauth2.server.authorization.authentication;
 
+import java.security.Principal;
+import java.util.Arrays;
+import java.util.Base64;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.Set;
+import java.util.function.Consumer;
+import java.util.function.Predicate;
+
+import org.apache.commons.logging.Log;
+import org.apache.commons.logging.LogFactory;
+
+import org.springframework.core.log.LogMessage;
 import org.springframework.security.authentication.AnonymousAuthenticationToken;
 import org.springframework.security.authentication.AuthenticationProvider;
 import org.springframework.security.core.Authentication;
@@ -43,14 +57,11 @@ import org.springframework.security.oauth2.server.authorization.token.OAuth2Toke
 import org.springframework.util.Assert;
 import org.springframework.util.StringUtils;
 
-import java.security.Principal;
-import java.util.Base64;
-import java.util.Set;
-import java.util.function.Consumer;
+import com.mastercard.fdx.mock.oauth2.server.consent.ConsentDurationRequest;
 
 /**
- * An {@link AuthenticationProvider} implementation for the OAuth 2.0 Authorization Request
- * used in the Authorization Code Grant.
+ * An {@link AuthenticationProvider} implementation for the OAuth 2.0 Authorization
+ * Request used in the Authorization Code Grant.
  *
  * @author Joe Grandja
  * @author Steve Riesenberg
@@ -62,279 +73,423 @@ import java.util.function.Consumer;
  * @see RegisteredClientRepository
  * @see OAuth2AuthorizationService
  * @see OAuth2AuthorizationConsentService
- * @see <a target="_blank" href="https://datatracker.ietf.org/doc/html/rfc6749#section-4.1.1">Section 4.1.1 Authorization Request</a>
+ * @see <a target="_blank" href=
+ * "https://datatracker.ietf.org/doc/html/rfc6749#section-4.1.1">Section 4.1.1
+ * Authorization Request</a>
+ * @see <a target="_blank" href=
+ * "https://openid.net/specs/openid-connect-core-1_0.html#AuthRequest">Section 3.1.2.1
+ * Authentication Request</a>
  */
 public final class OAuth2AuthorizationCodeRequestAuthenticationProvider implements AuthenticationProvider {
-    private static final String ERROR_URI = "https://datatracker.ietf.org/doc/html/rfc6749#section-4.1.2.1";
-    private static final String PKCE_ERROR_URI = "https://datatracker.ietf.org/doc/html/rfc7636#section-4.4.1";
-    private static final StringKeyGenerator DEFAULT_STATE_GENERATOR =
-            new Base64StringKeyGenerator(Base64.getUrlEncoder());
-    private final RegisteredClientRepository registeredClientRepository;
-    private final OAuth2AuthorizationService authorizationService;
-    private final OAuth2AuthorizationConsentService authorizationConsentService;
-    private OAuth2TokenGenerator<OAuth2AuthorizationCode> authorizationCodeGenerator = new OAuth2AuthorizationCodeGenerator();
-    private Consumer<OAuth2AuthorizationCodeRequestAuthenticationContext> authenticationValidator =
-            new OAuth2AuthorizationCodeRequestAuthenticationValidator();
 
-    /**
-     * Constructs an {@code OAuth2AuthorizationCodeRequestAuthenticationProvider} using the provided parameters.
-     *
-     * @param registeredClientRepository the repository of registered clients
-     * @param authorizationService the authorization service
-     * @param authorizationConsentService the authorization consent service
-     */
-    public OAuth2AuthorizationCodeRequestAuthenticationProvider(RegisteredClientRepository registeredClientRepository,
-                                                                OAuth2AuthorizationService authorizationService, OAuth2AuthorizationConsentService authorizationConsentService) {
-        Assert.notNull(registeredClientRepository, "registeredClientRepository cannot be null");
-        Assert.notNull(authorizationService, "authorizationService cannot be null");
-        Assert.notNull(authorizationConsentService, "authorizationConsentService cannot be null");
-        this.registeredClientRepository = registeredClientRepository;
-        this.authorizationService = authorizationService;
-        this.authorizationConsentService = authorizationConsentService;
-    }
+	private static final String ERROR_URI = "https://datatracker.ietf.org/doc/html/rfc6749#section-4.1.2.1";
 
-    /**
-     * Below method is overwritten from the default Spring AS - OAuth2AuthorizationCodeRequestAuthenticationProvider
-     * for customising the validations of /oauth2/authorize request like grantType is valid, pkce is required,etc.
-     * @param authentication
-     * @return
-     * @throws AuthenticationException
-     */
-    @Override
-    public Authentication authenticate(Authentication authentication) throws AuthenticationException {
-        OAuth2AuthorizationCodeRequestAuthenticationToken authorizationCodeRequestAuthentication =
-                (OAuth2AuthorizationCodeRequestAuthenticationToken) authentication;
+	private static final String PKCE_ERROR_URI = "https://datatracker.ietf.org/doc/html/rfc7636#section-4.4.1";
 
-        RegisteredClient registeredClient = this.registeredClientRepository.findByClientId(
-                authorizationCodeRequestAuthentication.getClientId());
-        if (registeredClient == null) {
-            throwError(OAuth2ErrorCodes.INVALID_REQUEST, OAuth2ParameterNames.CLIENT_ID,
-                    authorizationCodeRequestAuthentication, null);
-        }
+	private static final StringKeyGenerator DEFAULT_STATE_GENERATOR = new Base64StringKeyGenerator(
+			Base64.getUrlEncoder());
 
-        OAuth2AuthorizationCodeRequestAuthenticationContext authenticationContext =
-                OAuth2AuthorizationCodeRequestAuthenticationContext.with(authorizationCodeRequestAuthentication)
-                        .registeredClient(registeredClient)
-                        .build();
-        this.authenticationValidator.accept(authenticationContext);
+	private final Log logger = LogFactory.getLog(getClass());
 
-        if (!registeredClient.getAuthorizationGrantTypes().contains(AuthorizationGrantType.AUTHORIZATION_CODE)) {
-            throwError(OAuth2ErrorCodes.UNAUTHORIZED_CLIENT, OAuth2ParameterNames.CLIENT_ID,
-                    authorizationCodeRequestAuthentication, registeredClient);
-        }
+	private final RegisteredClientRepository registeredClientRepository;
 
-        // code_challenge (REQUIRED for public clients) - RFC 7636 (PKCE)
-        String codeChallenge = (String) authorizationCodeRequestAuthentication.getAdditionalParameters().get(PkceParameterNames.CODE_CHALLENGE);
-        if (StringUtils.hasText(codeChallenge)) {
-            String codeChallengeMethod = (String) authorizationCodeRequestAuthentication.getAdditionalParameters().get(PkceParameterNames.CODE_CHALLENGE_METHOD);
-            if (!StringUtils.hasText(codeChallengeMethod) || !"S256".equals(codeChallengeMethod)) {
-                throwError(OAuth2ErrorCodes.INVALID_REQUEST, PkceParameterNames.CODE_CHALLENGE_METHOD, PKCE_ERROR_URI,
-                        authorizationCodeRequestAuthentication, registeredClient, null);
-            }
-        } else if (registeredClient.getClientSettings().isRequireProofKey()) {
-            throwError(OAuth2ErrorCodes.INVALID_REQUEST, PkceParameterNames.CODE_CHALLENGE, PKCE_ERROR_URI,
-                    authorizationCodeRequestAuthentication, registeredClient, null);
-        }
+	private final OAuth2AuthorizationService authorizationService;
 
-        // ---------------
-        // The request is valid - ensure the resource owner is authenticated
-        // ---------------
+	private final OAuth2AuthorizationConsentService authorizationConsentService;
 
-        Authentication principal = (Authentication) authorizationCodeRequestAuthentication.getPrincipal();
-        if (!isPrincipalAuthenticated(principal)) {
-            // Return the authorization request as-is where isAuthenticated() is false
-            return authorizationCodeRequestAuthentication;
-        }
+	private OAuth2TokenGenerator<OAuth2AuthorizationCode> authorizationCodeGenerator = new OAuth2AuthorizationCodeGenerator();
 
-        OAuth2AuthorizationRequest authorizationRequest = OAuth2AuthorizationRequest.authorizationCode()
-                .authorizationUri(authorizationCodeRequestAuthentication.getAuthorizationUri())
-                .clientId(registeredClient.getClientId())
-                .redirectUri(authorizationCodeRequestAuthentication.getRedirectUri())
-                .scopes(authorizationCodeRequestAuthentication.getScopes())
-                .state(authorizationCodeRequestAuthentication.getState())
-                .additionalParameters(authorizationCodeRequestAuthentication.getAdditionalParameters())
-                .build();
+	private Consumer<OAuth2AuthorizationCodeRequestAuthenticationContext> authenticationValidator = new OAuth2AuthorizationCodeRequestAuthenticationValidator();
 
-        OAuth2AuthorizationConsent currentAuthorizationConsent = this.authorizationConsentService.findById(
-                registeredClient.getId(), principal.getName());
+	private Predicate<OAuth2AuthorizationCodeRequestAuthenticationContext> authorizationConsentRequired = OAuth2AuthorizationCodeRequestAuthenticationProvider::isAuthorizationConsentRequired;
 
-        // We need to always perform consent. Until Spring AS provides means to customize this, we need to perform purge
-        if (currentAuthorizationConsent != null) {
-            this.authorizationConsentService.remove(currentAuthorizationConsent);
-            currentAuthorizationConsent = null;
-        }
+	/**
+	 * Constructs an {@code OAuth2AuthorizationCodeRequestAuthenticationProvider} using
+	 * the provided parameters.
+	 * @param registeredClientRepository the repository of registered clients
+	 * @param authorizationService the authorization service
+	 * @param authorizationConsentService the authorization consent service
+	 */
+	public OAuth2AuthorizationCodeRequestAuthenticationProvider(RegisteredClientRepository registeredClientRepository,
+			OAuth2AuthorizationService authorizationService,
+			OAuth2AuthorizationConsentService authorizationConsentService) {
+		Assert.notNull(registeredClientRepository, "registeredClientRepository cannot be null");
+		Assert.notNull(authorizationService, "authorizationService cannot be null");
+		Assert.notNull(authorizationConsentService, "authorizationConsentService cannot be null");
+		this.registeredClientRepository = registeredClientRepository;
+		this.authorizationService = authorizationService;
+		this.authorizationConsentService = authorizationConsentService;
+	}
 
-        if (requireAuthorizationConsent(registeredClient, authorizationRequest, currentAuthorizationConsent)) {
-            String state = DEFAULT_STATE_GENERATOR.generateKey();
-            OAuth2Authorization authorization = authorizationBuilder(registeredClient, principal, authorizationRequest)
-                    .attribute(OAuth2ParameterNames.STATE, state)
-                    .build();
-            this.authorizationService.save(authorization);
+	@Override
+	public Authentication authenticate(Authentication authentication) throws AuthenticationException {
+		OAuth2AuthorizationCodeRequestAuthenticationToken authorizationCodeRequestAuthentication = (OAuth2AuthorizationCodeRequestAuthenticationToken) authentication;
 
-            Set<String> currentAuthorizedScopes = currentAuthorizationConsent != null ?
-                    currentAuthorizationConsent.getScopes() : null;
+		RegisteredClient registeredClient = this.registeredClientRepository
+			.findByClientId(authorizationCodeRequestAuthentication.getClientId());
+		if (registeredClient == null) {
+			throwError(OAuth2ErrorCodes.INVALID_REQUEST, OAuth2ParameterNames.CLIENT_ID,
+					authorizationCodeRequestAuthentication, null);
+		}
 
-            return new OAuth2AuthorizationConsentAuthenticationToken(authorizationRequest.getAuthorizationUri(),
-                    registeredClient.getClientId(), principal, state, currentAuthorizedScopes, null);
-        }
+		if (this.logger.isTraceEnabled()) {
+			this.logger.trace("Retrieved registered client");
+		}
 
-        OAuth2TokenContext tokenContext = createAuthorizationCodeTokenContext(
-                authorizationCodeRequestAuthentication, registeredClient, null, authorizationRequest.getScopes());
-        OAuth2AuthorizationCode authorizationCode = this.authorizationCodeGenerator.generate(tokenContext);
-        if (authorizationCode == null) {
-            OAuth2Error error = new OAuth2Error(OAuth2ErrorCodes.SERVER_ERROR,
-                    "The token generator failed to generate the authorization code.", ERROR_URI);
-            throw new OAuth2AuthorizationCodeRequestAuthenticationException(error, null);
-        }
+		OAuth2AuthorizationCodeRequestAuthenticationContext.Builder authenticationContextBuilder = OAuth2AuthorizationCodeRequestAuthenticationContext
+			.with(authorizationCodeRequestAuthentication)
+			.registeredClient(registeredClient);
+		this.authenticationValidator.accept(authenticationContextBuilder.build());
 
-        OAuth2Authorization authorization = authorizationBuilder(registeredClient, principal, authorizationRequest)
-                .authorizedScopes(authorizationRequest.getScopes())
-                .token(authorizationCode)
-                .build();
-        this.authorizationService.save(authorization);
+		// FDX customization: validate the FDX claims-sharing duration carried in
+		// authorization_details / the request object. Reject the request if malformed.
+		try {
+			ConsentDurationRequest.from(authorizationCodeRequestAuthentication.getAdditionalParameters());
+		}
+		catch (IllegalArgumentException ex) {
+			throwError(OAuth2ErrorCodes.INVALID_REQUEST, "authorization_details",
+					authorizationCodeRequestAuthentication, registeredClient);
+		}
 
-        String redirectUri = authorizationRequest.getRedirectUri();
-        if (!StringUtils.hasText(redirectUri)) {
-            redirectUri = registeredClient.getRedirectUris().iterator().next();
-        }
+		if (!registeredClient.getAuthorizationGrantTypes().contains(AuthorizationGrantType.AUTHORIZATION_CODE)) {
+			if (this.logger.isDebugEnabled()) {
+				this.logger.debug(LogMessage.format(
+						"Invalid request: requested grant_type is not allowed" + " for registered client '%s'",
+						registeredClient.getId()));
+			}
+			throwError(OAuth2ErrorCodes.UNAUTHORIZED_CLIENT, OAuth2ParameterNames.CLIENT_ID,
+					authorizationCodeRequestAuthentication, registeredClient);
+		}
 
-        return new OAuth2AuthorizationCodeRequestAuthenticationToken(authorizationRequest.getAuthorizationUri(),
-                registeredClient.getClientId(), principal, authorizationCode, redirectUri,
-                authorizationRequest.getState(), authorizationRequest.getScopes());
-    }
+		// code_challenge (REQUIRED for public clients) - RFC 7636 (PKCE)
+		String codeChallenge = (String) authorizationCodeRequestAuthentication.getAdditionalParameters()
+			.get(PkceParameterNames.CODE_CHALLENGE);
+		if (StringUtils.hasText(codeChallenge)) {
+			String codeChallengeMethod = (String) authorizationCodeRequestAuthentication.getAdditionalParameters()
+				.get(PkceParameterNames.CODE_CHALLENGE_METHOD);
+			if (!StringUtils.hasText(codeChallengeMethod) || !"S256".equals(codeChallengeMethod)) {
+				throwError(OAuth2ErrorCodes.INVALID_REQUEST, PkceParameterNames.CODE_CHALLENGE_METHOD, PKCE_ERROR_URI,
+						authorizationCodeRequestAuthentication, registeredClient, null);
+			}
+		}
+		else if (registeredClient.getClientSettings().isRequireProofKey()) {
+			throwError(OAuth2ErrorCodes.INVALID_REQUEST, PkceParameterNames.CODE_CHALLENGE, PKCE_ERROR_URI,
+					authorizationCodeRequestAuthentication, registeredClient, null);
+		}
 
-    @Override
-    public boolean supports(Class<?> authentication) {
-        return OAuth2AuthorizationCodeRequestAuthenticationToken.class.isAssignableFrom(authentication);
-    }
+		// prompt (OPTIONAL for OpenID Connect 1.0 Authentication Request)
+		Set<String> promptValues = Collections.emptySet();
+		if (authorizationCodeRequestAuthentication.getScopes().contains(OidcScopes.OPENID)) {
+			String prompt = (String) authorizationCodeRequestAuthentication.getAdditionalParameters().get("prompt");
+			if (StringUtils.hasText(prompt)) {
+				promptValues = new HashSet<>(Arrays.asList(StringUtils.delimitedListToStringArray(prompt, " ")));
+				if (promptValues.contains(OidcPrompts.NONE)) {
+					if (promptValues.contains(OidcPrompts.LOGIN) || promptValues.contains(OidcPrompts.CONSENT)
+							|| promptValues.contains(OidcPrompts.SELECT_ACCOUNT)) {
+						throwError(OAuth2ErrorCodes.INVALID_REQUEST, "prompt", authorizationCodeRequestAuthentication,
+								registeredClient);
+					}
+				}
+			}
+		}
 
-    /**
-     * Sets the {@link OAuth2TokenGenerator} that generates the {@link OAuth2AuthorizationCode}.
-     *
-     * @param authorizationCodeGenerator the {@link OAuth2TokenGenerator} that generates the {@link OAuth2AuthorizationCode}
-     * @since 0.2.3
-     */
-    public void setAuthorizationCodeGenerator(OAuth2TokenGenerator<OAuth2AuthorizationCode> authorizationCodeGenerator) {
-        Assert.notNull(authorizationCodeGenerator, "authorizationCodeGenerator cannot be null");
-        this.authorizationCodeGenerator = authorizationCodeGenerator;
-    }
+		if (this.logger.isTraceEnabled()) {
+			this.logger.trace("Validated authorization code request parameters");
+		}
 
-    /**
-     * Sets the {@code Consumer} providing access to the {@link OAuth2AuthorizationCodeRequestAuthenticationContext}
-     * and is responsible for validating specific OAuth 2.0 Authorization Request parameters
-     * associated in the {@link OAuth2AuthorizationCodeRequestAuthenticationToken}.
-     * The default authentication validator is {@link OAuth2AuthorizationCodeRequestAuthenticationValidator}.
-     *
-     * <p>
-     * <b>NOTE:</b> The authentication validator MUST throw {@link OAuth2AuthorizationCodeRequestAuthenticationException} if validation fails.
-     *
-     * @param authenticationValidator the {@code Consumer} providing access to the {@link OAuth2AuthorizationCodeRequestAuthenticationContext} and is responsible for validating specific OAuth 2.0 Authorization Request parameters
-     * @since 0.4.0
-     */
-    public void setAuthenticationValidator(Consumer<OAuth2AuthorizationCodeRequestAuthenticationContext> authenticationValidator) {
-        Assert.notNull(authenticationValidator, "authenticationValidator cannot be null");
-        this.authenticationValidator = authenticationValidator;
-    }
+		// ---------------
+		// The request is valid - ensure the resource owner is authenticated
+		// ---------------
 
-    private static OAuth2Authorization.Builder authorizationBuilder(RegisteredClient registeredClient, Authentication principal,
-                                                                    OAuth2AuthorizationRequest authorizationRequest) {
-        return OAuth2Authorization.withRegisteredClient(registeredClient)
-                .principalName(principal.getName())
-                .authorizationGrantType(AuthorizationGrantType.AUTHORIZATION_CODE)
-                .attribute(Principal.class.getName(), principal)
-                .attribute(OAuth2AuthorizationRequest.class.getName(), authorizationRequest);
-    }
+		Authentication principal = (Authentication) authorizationCodeRequestAuthentication.getPrincipal();
+		if (!isPrincipalAuthenticated(principal)) {
+			if (promptValues.contains(OidcPrompts.NONE)) {
+				// Return an error instead of displaying the login page (via the
+				// configured AuthenticationEntryPoint)
+				throwError("login_required", "prompt", authorizationCodeRequestAuthentication, registeredClient);
+			}
+			if (this.logger.isTraceEnabled()) {
+				this.logger.trace("Did not authenticate authorization code request since principal not authenticated");
+			}
+			// Return the authorization request as-is where isAuthenticated() is false
+			return authorizationCodeRequestAuthentication;
+		}
 
-    private static OAuth2TokenContext createAuthorizationCodeTokenContext(
-            OAuth2AuthorizationCodeRequestAuthenticationToken authorizationCodeRequestAuthentication,
-            RegisteredClient registeredClient, OAuth2Authorization authorization, Set<String> authorizedScopes) {
+		OAuth2AuthorizationRequest authorizationRequest = OAuth2AuthorizationRequest.authorizationCode()
+			.authorizationUri(authorizationCodeRequestAuthentication.getAuthorizationUri())
+			.clientId(registeredClient.getClientId())
+			.redirectUri(authorizationCodeRequestAuthentication.getRedirectUri())
+			.scopes(authorizationCodeRequestAuthentication.getScopes())
+			.state(authorizationCodeRequestAuthentication.getState())
+			.additionalParameters(authorizationCodeRequestAuthentication.getAdditionalParameters())
+			.build();
+		authenticationContextBuilder.authorizationRequest(authorizationRequest);
 
-        // @formatter:off
-        DefaultOAuth2TokenContext.Builder tokenContextBuilder = DefaultOAuth2TokenContext.builder()
-                .registeredClient(registeredClient)
-                .principal((Authentication) authorizationCodeRequestAuthentication.getPrincipal())
-                .authorizationServerContext(AuthorizationServerContextHolder.getContext())
-                .tokenType(new OAuth2TokenType(OAuth2ParameterNames.CODE))
-                .authorizedScopes(authorizedScopes)
-                .authorizationGrantType(AuthorizationGrantType.AUTHORIZATION_CODE)
-                .authorizationGrant(authorizationCodeRequestAuthentication);
-        // @formatter:on
+		OAuth2AuthorizationConsent currentAuthorizationConsent = this.authorizationConsentService
+			.findById(registeredClient.getId(), principal.getName());
+		// FDX customization: always re-perform consent. Spring AS does not expose a hook
+		// to force this, so purge any previously stored consent for this client/principal.
+		if (currentAuthorizationConsent != null) {
+			this.authorizationConsentService.remove(currentAuthorizationConsent);
+			currentAuthorizationConsent = null;
+		}
 
-        if (authorization != null) {
-            tokenContextBuilder.authorization(authorization);
-        }
+		if (this.authorizationConsentRequired.test(authenticationContextBuilder.build())) {
+			if (promptValues.contains(OidcPrompts.NONE)) {
+				// Return an error instead of displaying the consent page
+				throwError("consent_required", "prompt", authorizationCodeRequestAuthentication, registeredClient);
+			}
 
-        return tokenContextBuilder.build();
-    }
+			String state = DEFAULT_STATE_GENERATOR.generateKey();
+			OAuth2Authorization authorization = authorizationBuilder(registeredClient, principal, authorizationRequest)
+				.attribute(OAuth2ParameterNames.STATE, state)
+				.build();
 
-    private static boolean requireAuthorizationConsent(RegisteredClient registeredClient,
-                                                       OAuth2AuthorizationRequest authorizationRequest, OAuth2AuthorizationConsent authorizationConsent) {
+			if (this.logger.isTraceEnabled()) {
+				this.logger.trace("Generated authorization consent state");
+			}
 
-        if (!registeredClient.getClientSettings().isRequireAuthorizationConsent()) {
-            return false;
-        }
-        // 'openid' scope does not require consent
-        if (authorizationRequest.getScopes().contains(OidcScopes.OPENID) &&
-                authorizationRequest.getScopes().size() == 1) {
-            return false;
-        }
+			this.authorizationService.save(authorization);
 
-        if (authorizationConsent != null &&
-                authorizationConsent.getScopes().containsAll(authorizationRequest.getScopes())) {
-            return false;
-        }
+			Set<String> currentAuthorizedScopes = (currentAuthorizationConsent != null)
+					? currentAuthorizationConsent.getScopes() : null;
 
-        return true;
-    }
+			if (this.logger.isTraceEnabled()) {
+				this.logger.trace("Saved authorization");
+			}
 
-    private static boolean isPrincipalAuthenticated(Authentication principal) {
-        return principal != null &&
-                !AnonymousAuthenticationToken.class.isAssignableFrom(principal.getClass()) &&
-                principal.isAuthenticated();
-    }
+			return new OAuth2AuthorizationConsentAuthenticationToken(authorizationRequest.getAuthorizationUri(),
+					registeredClient.getClientId(), principal, state, currentAuthorizedScopes, null);
+		}
 
-    private static void throwError(String errorCode, String parameterName,
-                                   OAuth2AuthorizationCodeRequestAuthenticationToken authorizationCodeRequestAuthentication,
-                                   RegisteredClient registeredClient) {
-        throwError(errorCode, parameterName, ERROR_URI, authorizationCodeRequestAuthentication, registeredClient, null);
-    }
+		OAuth2TokenContext tokenContext = createAuthorizationCodeTokenContext(authorizationCodeRequestAuthentication,
+				registeredClient, null, authorizationRequest.getScopes());
+		OAuth2AuthorizationCode authorizationCode = this.authorizationCodeGenerator.generate(tokenContext);
+		if (authorizationCode == null) {
+			OAuth2Error error = new OAuth2Error(OAuth2ErrorCodes.SERVER_ERROR,
+					"The token generator failed to generate the authorization code.", ERROR_URI);
+			throw new OAuth2AuthorizationCodeRequestAuthenticationException(error, null);
+		}
 
-    private static void throwError(String errorCode, String parameterName, String errorUri,
-                                   OAuth2AuthorizationCodeRequestAuthenticationToken authorizationCodeRequestAuthentication,
-                                   RegisteredClient registeredClient, OAuth2AuthorizationRequest authorizationRequest) {
-        OAuth2Error error = new OAuth2Error(errorCode, "OAuth 2.0 Parameter: " + parameterName, errorUri);
-        throwError(error, parameterName, authorizationCodeRequestAuthentication, registeredClient, authorizationRequest);
-    }
+		if (this.logger.isTraceEnabled()) {
+			this.logger.trace("Generated authorization code");
+		}
 
-    private static void throwError(OAuth2Error error, String parameterName,
-                                   OAuth2AuthorizationCodeRequestAuthenticationToken authorizationCodeRequestAuthentication,
-                                   RegisteredClient registeredClient, OAuth2AuthorizationRequest authorizationRequest) {
+		OAuth2Authorization authorization = authorizationBuilder(registeredClient, principal, authorizationRequest)
+			.authorizedScopes(authorizationRequest.getScopes())
+			.token(authorizationCode)
+			.build();
+		this.authorizationService.save(authorization);
 
-        String redirectUri = resolveRedirectUri(authorizationRequest, registeredClient);
-        if (error.getErrorCode().equals(OAuth2ErrorCodes.INVALID_REQUEST) &&
-                (parameterName.equals(OAuth2ParameterNames.CLIENT_ID) ||
-                        parameterName.equals(OAuth2ParameterNames.STATE))) {
-            redirectUri = null;		// Prevent redirects
-        }
+		if (this.logger.isTraceEnabled()) {
+			this.logger.trace("Saved authorization");
+		}
 
-        OAuth2AuthorizationCodeRequestAuthenticationToken authorizationCodeRequestAuthenticationResult =
-                new OAuth2AuthorizationCodeRequestAuthenticationToken(
-                        authorizationCodeRequestAuthentication.getAuthorizationUri(), authorizationCodeRequestAuthentication.getClientId(),
-                        (Authentication) authorizationCodeRequestAuthentication.getPrincipal(), redirectUri,
-                        authorizationCodeRequestAuthentication.getState(), authorizationCodeRequestAuthentication.getScopes(),
-                        authorizationCodeRequestAuthentication.getAdditionalParameters());
+		String redirectUri = authorizationRequest.getRedirectUri();
+		if (!StringUtils.hasText(redirectUri)) {
+			redirectUri = registeredClient.getRedirectUris().iterator().next();
+		}
 
-        throw new OAuth2AuthorizationCodeRequestAuthenticationException(error, authorizationCodeRequestAuthenticationResult);
-    }
+		if (this.logger.isTraceEnabled()) {
+			this.logger.trace("Authenticated authorization code request");
+		}
 
-    private static String resolveRedirectUri(OAuth2AuthorizationRequest authorizationRequest, RegisteredClient registeredClient) {
-        if (authorizationRequest != null && StringUtils.hasText(authorizationRequest.getRedirectUri())) {
-            return authorizationRequest.getRedirectUri();
-        }
-        if (registeredClient != null) {
-            return registeredClient.getRedirectUris().iterator().next();
-        }
-        return null;
-    }
+		return new OAuth2AuthorizationCodeRequestAuthenticationToken(authorizationRequest.getAuthorizationUri(),
+				registeredClient.getClientId(), principal, authorizationCode, redirectUri,
+				authorizationRequest.getState(), authorizationRequest.getScopes());
+	}
+
+	@Override
+	public boolean supports(Class<?> authentication) {
+		return OAuth2AuthorizationCodeRequestAuthenticationToken.class.isAssignableFrom(authentication);
+	}
+
+	/**
+	 * Sets the {@link OAuth2TokenGenerator} that generates the
+	 * {@link OAuth2AuthorizationCode}.
+	 * @param authorizationCodeGenerator the {@link OAuth2TokenGenerator} that generates
+	 * the {@link OAuth2AuthorizationCode}
+	 * @since 0.2.3
+	 */
+	public void setAuthorizationCodeGenerator(
+			OAuth2TokenGenerator<OAuth2AuthorizationCode> authorizationCodeGenerator) {
+		Assert.notNull(authorizationCodeGenerator, "authorizationCodeGenerator cannot be null");
+		this.authorizationCodeGenerator = authorizationCodeGenerator;
+	}
+
+	/**
+	 * Sets the {@code Consumer} providing access to the
+	 * {@link OAuth2AuthorizationCodeRequestAuthenticationContext} and is responsible for
+	 * validating specific OAuth 2.0 Authorization Request parameters associated in the
+	 * {@link OAuth2AuthorizationCodeRequestAuthenticationToken}. The default
+	 * authentication validator is
+	 * {@link OAuth2AuthorizationCodeRequestAuthenticationValidator}.
+	 *
+	 * <p>
+	 * <b>NOTE:</b> The authentication validator MUST throw
+	 * {@link OAuth2AuthorizationCodeRequestAuthenticationException} if validation fails.
+	 * @param authenticationValidator the {@code Consumer} providing access to the
+	 * {@link OAuth2AuthorizationCodeRequestAuthenticationContext} and is responsible for
+	 * validating specific OAuth 2.0 Authorization Request parameters
+	 * @since 0.4.0
+	 */
+	public void setAuthenticationValidator(
+			Consumer<OAuth2AuthorizationCodeRequestAuthenticationContext> authenticationValidator) {
+		Assert.notNull(authenticationValidator, "authenticationValidator cannot be null");
+		this.authenticationValidator = authenticationValidator;
+	}
+
+	/**
+	 * Sets the {@code Predicate} used to determine if authorization consent is required.
+	 *
+	 * <p>
+	 * The {@link OAuth2AuthorizationCodeRequestAuthenticationContext} gives the predicate
+	 * access to the {@link OAuth2AuthorizationCodeRequestAuthenticationToken}, as well
+	 * as, the following context attributes:
+	 * <ul>
+	 * <li>The {@link RegisteredClient} associated with the authorization request.</li>
+	 * <li>The {@link OAuth2AuthorizationRequest} containing the authorization request
+	 * parameters.</li>
+	 * <li>The {@link OAuth2AuthorizationConsent} previously granted to the
+	 * {@link RegisteredClient}, or {@code null} if not available.</li>
+	 * </ul>
+	 * @param authorizationConsentRequired the {@code Predicate} used to determine if
+	 * authorization consent is required
+	 * @since 1.3
+	 */
+	public void setAuthorizationConsentRequired(
+			Predicate<OAuth2AuthorizationCodeRequestAuthenticationContext> authorizationConsentRequired) {
+		Assert.notNull(authorizationConsentRequired, "authorizationConsentRequired cannot be null");
+		this.authorizationConsentRequired = authorizationConsentRequired;
+	}
+
+	private static boolean isAuthorizationConsentRequired(
+			OAuth2AuthorizationCodeRequestAuthenticationContext authenticationContext) {
+		if (!authenticationContext.getRegisteredClient().getClientSettings().isRequireAuthorizationConsent()) {
+			return false;
+		}
+		// 'openid' scope does not require consent
+		if (authenticationContext.getAuthorizationRequest().getScopes().contains(OidcScopes.OPENID)
+				&& authenticationContext.getAuthorizationRequest().getScopes().size() == 1) {
+			return false;
+		}
+
+		if (authenticationContext.getAuthorizationConsent() != null && authenticationContext.getAuthorizationConsent()
+			.getScopes()
+			.containsAll(authenticationContext.getAuthorizationRequest().getScopes())) {
+			return false;
+		}
+
+		return true;
+	}
+
+	private static OAuth2Authorization.Builder authorizationBuilder(RegisteredClient registeredClient,
+			Authentication principal, OAuth2AuthorizationRequest authorizationRequest) {
+		return OAuth2Authorization.withRegisteredClient(registeredClient)
+			.principalName(principal.getName())
+			.authorizationGrantType(AuthorizationGrantType.AUTHORIZATION_CODE)
+			.attribute(Principal.class.getName(), principal)
+			.attribute(OAuth2AuthorizationRequest.class.getName(), authorizationRequest);
+	}
+
+	private static OAuth2TokenContext createAuthorizationCodeTokenContext(
+			OAuth2AuthorizationCodeRequestAuthenticationToken authorizationCodeRequestAuthentication,
+			RegisteredClient registeredClient, OAuth2Authorization authorization, Set<String> authorizedScopes) {
+
+		// @formatter:off
+		DefaultOAuth2TokenContext.Builder tokenContextBuilder = DefaultOAuth2TokenContext.builder()
+				.registeredClient(registeredClient)
+				.principal((Authentication) authorizationCodeRequestAuthentication.getPrincipal())
+				.authorizationServerContext(AuthorizationServerContextHolder.getContext())
+				.tokenType(new OAuth2TokenType(OAuth2ParameterNames.CODE))
+				.authorizedScopes(authorizedScopes)
+				.authorizationGrantType(AuthorizationGrantType.AUTHORIZATION_CODE)
+				.authorizationGrant(authorizationCodeRequestAuthentication);
+		// @formatter:on
+
+		if (authorization != null) {
+			tokenContextBuilder.authorization(authorization);
+		}
+
+		return tokenContextBuilder.build();
+	}
+
+	private static boolean isPrincipalAuthenticated(Authentication principal) {
+		return principal != null && !AnonymousAuthenticationToken.class.isAssignableFrom(principal.getClass())
+				&& principal.isAuthenticated();
+	}
+
+	private static void throwError(String errorCode, String parameterName,
+			OAuth2AuthorizationCodeRequestAuthenticationToken authorizationCodeRequestAuthentication,
+			RegisteredClient registeredClient) {
+		throwError(errorCode, parameterName, ERROR_URI, authorizationCodeRequestAuthentication, registeredClient, null);
+	}
+
+	private static void throwError(String errorCode, String parameterName, String errorUri,
+			OAuth2AuthorizationCodeRequestAuthenticationToken authorizationCodeRequestAuthentication,
+			RegisteredClient registeredClient, OAuth2AuthorizationRequest authorizationRequest) {
+		OAuth2Error error = new OAuth2Error(errorCode, "OAuth 2.0 Parameter: " + parameterName, errorUri);
+		throwError(error, parameterName, authorizationCodeRequestAuthentication, registeredClient,
+				authorizationRequest);
+	}
+
+	private static void throwError(OAuth2Error error, String parameterName,
+			OAuth2AuthorizationCodeRequestAuthenticationToken authorizationCodeRequestAuthentication,
+			RegisteredClient registeredClient, OAuth2AuthorizationRequest authorizationRequest) {
+
+		String redirectUri = resolveRedirectUri(authorizationCodeRequestAuthentication, authorizationRequest,
+				registeredClient);
+		if (error.getErrorCode().equals(OAuth2ErrorCodes.INVALID_REQUEST)
+				&& (parameterName.equals(OAuth2ParameterNames.CLIENT_ID)
+						|| parameterName.equals(OAuth2ParameterNames.STATE))) {
+			redirectUri = null; // Prevent redirects
+		}
+
+		OAuth2AuthorizationCodeRequestAuthenticationToken authorizationCodeRequestAuthenticationResult = new OAuth2AuthorizationCodeRequestAuthenticationToken(
+				authorizationCodeRequestAuthentication.getAuthorizationUri(),
+				authorizationCodeRequestAuthentication.getClientId(),
+				(Authentication) authorizationCodeRequestAuthentication.getPrincipal(), redirectUri,
+				authorizationCodeRequestAuthentication.getState(), authorizationCodeRequestAuthentication.getScopes(),
+				authorizationCodeRequestAuthentication.getAdditionalParameters());
+
+		throw new OAuth2AuthorizationCodeRequestAuthenticationException(error,
+				authorizationCodeRequestAuthenticationResult);
+	}
+
+	private static String resolveRedirectUri(
+			OAuth2AuthorizationCodeRequestAuthenticationToken authorizationCodeRequestAuthentication,
+			OAuth2AuthorizationRequest authorizationRequest, RegisteredClient registeredClient) {
+
+		if (authorizationCodeRequestAuthentication != null
+				&& StringUtils.hasText(authorizationCodeRequestAuthentication.getRedirectUri())) {
+			return authorizationCodeRequestAuthentication.getRedirectUri();
+		}
+		if (authorizationRequest != null && StringUtils.hasText(authorizationRequest.getRedirectUri())) {
+			return authorizationRequest.getRedirectUri();
+		}
+		if (registeredClient != null) {
+			return registeredClient.getRedirectUris().iterator().next();
+		}
+		return null;
+	}
+
+	/*
+	 * The values defined for the "prompt" parameter for the OpenID Connect 1.0
+	 * Authentication Request.
+	 */
+	private static final class OidcPrompts {
+
+		private static final String NONE = "none";
+
+		private static final String LOGIN = "login";
+
+		private static final String CONSENT = "consent";
+
+		private static final String SELECT_ACCOUNT = "select_account";
+
+		private OidcPrompts() {
+		}
+
+	}
 
 }

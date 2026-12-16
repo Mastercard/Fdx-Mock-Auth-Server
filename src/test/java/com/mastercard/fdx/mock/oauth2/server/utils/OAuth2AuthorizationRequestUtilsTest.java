@@ -18,6 +18,15 @@ class OAuth2AuthorizationRequestUtilsTest {
     private final JWK jwk = Jwks.generateRSAJwk();
 
     @Test
+    void fdxRarOneTimeSuppressesRefreshWithoutLegacySharingClaim() {
+        OAuth2AuthorizationRequest request = OAuth2AuthorizationRequest.authorizationCode()
+                .authorizationUri("http://localhost/authorize").clientId("client")
+                .additionalParameters(Map.of("authorization_details",
+                        "[{\"type\":\"fdx_v1.0\",\"consentRequest\":{\"durationType\":\"ONE_TIME\"}}]")).build();
+        assertTrue(OAuth2AuthorizationRequestUtils.isOneTimeConsentRequest(request));
+    }
+
+    @Test
     void testAdjustSharingDuration_NegativeValues() {
         long sd = OAuth2AuthorizationRequestUtils.adjustSharingDuration(-1);
         assertEquals(OAuth2AuthorizationRequestUtils.ONE_TIME_CONTENT_SHARING_DURATION, sd);

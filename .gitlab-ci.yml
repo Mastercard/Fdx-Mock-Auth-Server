@@ -1,0 +1,51 @@
+# GitLab CI pipeline: build and unit-test the Spring Boot app on Java 17.
+# Mirrors the GitHub Actions workflow (.github/workflows/ci.yml) so the same
+# build + test gate runs on the GitLab-hosted repository.
+
+image: maven:3.9-eclipse-temurin-17
+
+variables:
+  MAVEN_OPTS: "-Dmaven.repo.local=.m2/repository"
+  MAVEN_CLI_OPTS: "-B -ntp"
+
+cache:
+  key: "$CI_COMMIT_REF_SLUG"
+  paths:
+    - .m2/repository
+
+stages:
+  - build-test
+
+build-test:
+  stage: build-test
+  script:
+    - mvn $MAVEN_CLI_OPTS clean test
+  artifacts:
+    when: always
+    paths:
+      - "**/target/surefire-reports/*.xml"
+    reports:
+      junit:
+        - "**/target/surefire-reports/TEST-*.xml"
+    expire_in: 1 week
+
+# Frontend (Vite/Vitest) suite — not run by Maven's `clean test`, so gate it here.
+frontend-test:
+  stage: build-test
+  image: node:20
+  cache:
+    key: "frontend-$CI_COMMIT_REF_SLUG"
+    paths:
+      - src/main/frontend/node_modules
+  script:
+    - cd src/main/frontend
+    - yarn install --frozen-lockfile
+    - yarn test --reporter=default --reporter=junit --outputFile=junit.xml
+  artifacts:
+    when: always
+    paths:
+      - src/main/frontend/junit.xml
+    reports:
+      junit:
+        - src/main/frontend/junit.xml
+    expire_in: 1 week

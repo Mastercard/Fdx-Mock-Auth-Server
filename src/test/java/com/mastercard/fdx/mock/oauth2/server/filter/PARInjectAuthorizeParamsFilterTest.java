@@ -85,9 +85,28 @@ class PARInjectAuthorizeParamsFilterTest {
         Mockito.verify(filterChain, Mockito.times(1)).doFilter(Mockito.any(), Mockito.any());
     }
 
+    @Test
+    void storedOuterRarInjectedEvenWhenRequestObjectOmitsIt() throws Exception {
+        HttpServletRequest request = generatePARAuthorizeRequest("CLIENT_ID", "REQUEST_URI");
+        HttpServletResponse response = Mockito.mock(HttpServletResponse.class);
+        FilterChain chain = Mockito.mock(FilterChain.class);
+        String details = "[{\"type\":\"fdx_v1.0\",\"consentRequest\":{\"durationType\":\"PERSISTENT\",\"lookbackPeriod\":60}}]";
+        PushAuthorizationRequestData data = new PushAuthorizationRequestData(90,
+                PushAuthorizationRequestTestUtils.generateValidPARPostData() + "&authorization_details="
+                        + java.net.URLEncoder.encode(details, java.nio.charset.StandardCharsets.UTF_8));
+        Mockito.when(parRepo.findByRequestUri("REQUEST_URI")).thenReturn(data);
+        filter.doFilterInternal(request, response, chain);
+        var forwarded = org.mockito.ArgumentCaptor.forClass(jakarta.servlet.ServletRequest.class);
+        Mockito.verify(chain).doFilter(forwarded.capture(), Mockito.any());
+        assertEquals("PERSISTENT", com.mastercard.fdx.mock.oauth2.server.consent.ConsentDurationRequest
+                .from(java.util.Map.of("authorization_details",
+                        forwarded.getValue().getParameter("authorization_details"))).durationType());
+    }
+
     private HttpServletRequest generatePARAuthorizeRequest(String clientId, String requestUri) {
         HttpServletRequest request = Mockito.mock(HttpServletRequest.class);
         Mockito.when(request.getServletPath()).thenReturn(ApplicationConstant.DEFAULT_AUTHORIZATION_ENDPOINT_URI);
+        Mockito.when(request.getMethod()).thenReturn("GET");
 
         String[] clientIds = {clientId};
         String[] requestUris = {requestUri};
@@ -95,18 +114,6 @@ class PARInjectAuthorizeParamsFilterTest {
                 OAuth2ParameterNames.CLIENT_ID, clientIds,
                 ApplicationConstant.OAUTH2_PARAM_REQUEST_URI, requestUris);
         Mockito.when(request.getParameterMap()).thenReturn(paramMap);
-        Mockito.when(request.getParameter(Mockito.anyString())).then((Answer<String>) invocation -> {
-            Object[] args = invocation.getArguments();
-            String key = (String) args[0];
-            if (!paramMap.containsKey(key))
-                return null;
-
-            String[] val = paramMap.get(key);
-            if (val.length > 0)
-                return val[0];
-            else
-                return null;
-        });
         return request;
     }
 }

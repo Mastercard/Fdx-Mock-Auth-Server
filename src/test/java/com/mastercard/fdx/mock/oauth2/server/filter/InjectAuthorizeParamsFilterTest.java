@@ -31,16 +31,15 @@ class InjectAuthorizeParamsFilterTest {
     InjectAuthorizeParamsFilter filter;
 
     @Test
-    void testFilter_InvalidRequest() {
+    void testFilter_InvalidRequest() throws Exception {
         HttpServletRequest request = generateAuthorizeRequest("CLIENT_ID", "INVALID_REQUEST_JWT");
 
         HttpServletResponse response = Mockito.mock(HttpServletResponse.class);
         FilterChain filterChain = Mockito.mock(FilterChain.class);
 
-        OAuth2AuthorizationException ex = assertThrows(
-                OAuth2AuthorizationException.class,
-                () -> filter.doFilterInternal(request, response, filterChain));
-        assertEquals("[INVALID_PAR_REQUEST] Invalid request parameter: Invalid JWT serialization: Missing dot delimiter(s)", ex.getMessage());
+        filter.doFilterInternal(request, response, filterChain);
+        Mockito.verify(response).sendError(Mockito.eq(400), Mockito.anyString());
+        Mockito.verifyNoInteractions(filterChain);
     }
 
     @Test
@@ -62,6 +61,7 @@ class InjectAuthorizeParamsFilterTest {
     private HttpServletRequest generateAuthorizeRequest(String clientId, String requestObj) {
         HttpServletRequest request = Mockito.mock(HttpServletRequest.class);
         Mockito.when(request.getServletPath()).thenReturn(ApplicationConstant.DEFAULT_AUTHORIZATION_ENDPOINT_URI);
+        Mockito.when(request.getMethod()).thenReturn("GET");
 
         Mockito.when(request.getQueryString()).thenReturn(OAuth2ParameterNames.CLIENT_ID + "=" + clientId + "&" +
                 ApplicationConstant.OAUTH2_PARAM_REQUEST + "=" + requestObj);
@@ -73,19 +73,6 @@ class InjectAuthorizeParamsFilterTest {
                 OAuth2ParameterNames.CLIENT_ID, clientIds,
                 ApplicationConstant.OAUTH2_PARAM_REQUEST, requestObjs);
         Mockito.when(request.getParameterMap()).thenReturn(paramMap);
-        Mockito.when(request.getParameter(Mockito.anyString())).then((Answer<String>) invocation -> {
-            Object[] args = invocation.getArguments();
-            String key = (String) args[0];
-            if (!paramMap.containsKey(key))
-                return null;
-
-            String[] val = paramMap.get(key);
-            if (val.length > 0)
-                return val[0];
-            else
-                return null;
-        });
-
         return request;
     }
 }

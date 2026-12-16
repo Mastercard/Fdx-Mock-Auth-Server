@@ -31,6 +31,12 @@ import com.mastercard.fdx.mock.oauth2.server.config.ApplicationProperties;
 import com.mastercard.fdx.mock.oauth2.server.consent.AccountConsentResponse;
 import com.mastercard.fdx.mock.oauth2.server.consent.CustomerConsent;
 import com.mastercard.fdx.mock.oauth2.server.consent.CustomerConsentRepository;
+import com.mastercard.fdx.mock.oauth2.server.consent.ConsentDurationRequest;
+import com.mastercard.fdx.mock.oauth2.server.exception.ConsentApiException;
+import org.springframework.security.oauth2.server.authorization.OAuth2AuthorizationService;
+import org.springframework.security.oauth2.server.authorization.OAuth2TokenType;
+import org.springframework.security.oauth2.core.endpoint.OAuth2AuthorizationRequest;
+import org.springframework.security.core.context.SecurityContextHolder;
 import com.mastercard.fdx.mock.oauth2.server.par.PushAuthorizationRequestData;
 import com.mastercard.fdx.mock.oauth2.server.par.PushAuthorizationRequestRepository;
 import com.mastercard.fdx.mock.oauth2.server.utils.OAuth2AuthorizationRequestUtils;
@@ -77,12 +83,42 @@ public class AccountConsentService {
     @Autowired
     private RemoteJWKSSetHelper remoteJWKSSetHelper;
 
+    @Autowired
+    private OAuth2AuthorizationService authorizationService;
+
+    public ConsentDurationRequest durationForAuthorization(String clientId, String state) {
+        var authorization = authorizationService.findByToken(state, new OAuth2TokenType("state"));
+        var principal = SecurityContextHolder.getContext().getAuthentication();
+        OAuth2AuthorizationRequest original = authorization == null ? null
+                : authorization.getAttribute(OAuth2AuthorizationRequest.class.getName());
+        // Fail-closed security check: reject if the state cannot be resolved, or the client/
+        // principal do not match the originating /oauth2/authorize request. The null-safe
+        // ternary above already prevents any NPE; the throw below is intentional and guards
+        // against consent injection/hijack, so it must NOT be removed.
+        if (original == null || !clientId.equals(original.getClientId()) || principal == null
+                || !principal.getName().equals(authorization.getPrincipalName())) {
+            throw new ConsentApiException(org.springframework.http.HttpStatus.BAD_REQUEST,
+                    "INVALID_INPUT", "Consent must match the originating authorization request");
+        }
+        var duration = ConsentDurationRequest.from(original);
+        log.debug("Originating consent duration {} with parameter names {}", duration.durationType(),
+                original.getAdditionalParameters().keySet());
+        return duration;
+    }
+
     public ModelAndView requestAccountConsent(String clientId, String scope, String state, String requestUri, String requestObj) {
         var mav = new ModelAndView("index");
 
         mav.getModelMap().addAttribute("paramClientId", clientId);
         mav.getModelMap().addAttribute("paramState", state);
         mav.getModelMap().addAttribute("paramScopes", scope);
+
+        // Resolve the Data Recipient's registered display name so the consent screen
+        // can show "Connect {App}" instead of the raw client id. Falls back to the id.
+        var registeredClient = registeredClientRepository.findByClientId(clientId);
+        String clientName = (registeredClient != null && StringUtils.hasText(registeredClient.getClientName()))
+                ? registeredClient.getClientName() : clientId;
+        mav.getModelMap().addAttribute("paramClientName", clientName);
 
         if (StringUtils.hasText(requestUri)) {
             ModelAndView mav1 = extractParamsFromRequestUri(requestUri, mav);
@@ -196,11 +232,34 @@ public class AccountConsentService {
      * @return
      */
     public AccountConsentResponse registerConsent(String prevConsentId, String userId, List<String> accountIds, long consentShareDurationSeconds) {
+        return registerConsent(prevConsentId, userId, accountIds, consentShareDurationSeconds, ConsentDurationRequest.DEFAULT);
+    }
+
+    public AccountConsentResponse registerConsent(String prevConsentId, String userId, List<String> accountIds,
+                                                 long consentShareDurationSeconds, ConsentDurationRequest duration) {
+        if (consentShareDurationSeconds <= 0 || consentShareDurationSeconds > DEFAULT_SHARING_DURATION) {
+            throw new ConsentApiException(org.springframework.http.HttpStatus.BAD_REQUEST,
+                    "INVALID_INPUT", "Consent sharing duration must be positive and no greater than 365 days");
+        }
+        consentShareDurationSeconds = duration.sharingSeconds(consentShareDurationSeconds);
+        if (StringUtils.hasText(prevConsentId) && duration.durationPeriod() != null) {
+            CustomerConsent previous = customerConsentRepository.findByConsentId(prevConsentId);
+            if (previous != null && previous.getCreatedDate() != null) {
+                long remaining = (previous.getCreatedDate().getTime()
+                        + TimeUnit.DAYS.toMillis(duration.durationPeriod()) - System.currentTimeMillis()) / 1000L;
+                if (remaining <= 0) {
+                    throw new ConsentApiException(org.springframework.http.HttpStatus.BAD_REQUEST,
+                            "INVALID_INPUT", "Requested durationPeriod has elapsed since the original grant");
+                }
+                consentShareDurationSeconds = Math.min(consentShareDurationSeconds, remaining);
+            }
+        }
         var req = new JSONObject();
         req.put("consentId", prevConsentId);
         req.put("accountIds", accountIds);
         req.put(USER_ID, userId);
         req.put("consentShareDurationSeconds", consentShareDurationSeconds);
+        req.put("durationType", duration.durationType());
 
         var headers = new HttpHeaders();
         headers.setContentType(MediaType.APPLICATION_JSON);
@@ -216,7 +275,7 @@ public class AccountConsentService {
             response.setCustomerId(null);// We don't have the customer ID
             response.setConsentId(prevConsentId);
             var endDate = new Timestamp(System.currentTimeMillis() + TimeUnit.SECONDS.toMillis(consentShareDurationSeconds));
-            response.setEndDate(endDate);//We assume that the end date will be set as requested
+            response.setEndDate("PERSISTENT".equals(duration.durationType()) ? null : endDate);
             return response;
         }
     }
@@ -234,7 +293,9 @@ public class AccountConsentService {
         params.add("state", state);
         params.put("scope", Arrays.asList(scopes.split(" ")));
         if(accountConsent != null) {
-            params.add("endDate", Long.toString(accountConsent.getEndDate().getTime()));
+            if (accountConsent.getEndDate() != null) {
+                params.add("endDate", Long.toString(accountConsent.getEndDate().getTime()));
+            }
             params.add("consentId", accountConsent.getConsentId());
         }
         params.add("accountIds", accountIds);

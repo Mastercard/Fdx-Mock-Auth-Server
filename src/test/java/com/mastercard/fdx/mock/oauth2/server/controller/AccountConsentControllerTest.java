@@ -52,7 +52,10 @@ class AccountConsentControllerTest {
         SecurityContextHolder.getContext().setAuthentication(token);
 
         AccountConsentResponse accConsentRes = new AccountConsentResponse("customerId", "cdrArrangementId", new Timestamp(1));
-        Mockito.when(acs.registerConsent(Mockito.anyString(), Mockito.anyString(), Mockito.anyList(), Mockito.anyLong())).thenReturn(accConsentRes);
+        Mockito.when(acs.durationForAuthorization(Mockito.anyString(), Mockito.anyString()))
+                .thenReturn(com.mastercard.fdx.mock.oauth2.server.consent.ConsentDurationRequest.DEFAULT);
+        Mockito.when(acs.registerConsent(Mockito.anyString(), Mockito.anyString(), Mockito.anyList(),
+                Mockito.anyLong(), Mockito.any())).thenReturn(accConsentRes);
         Mockito.when(acs.authoriseWithConsent(
                 Mockito.anyString(),
                 Mockito.anyString(),

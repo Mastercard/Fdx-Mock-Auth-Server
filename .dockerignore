@@ -1,0 +1,26 @@
+# Build output
+target/
+**/target/
+
+# VCS / IDE
+.git/
+.gitignore
+.idea/
+*.iml
+.vscode/
+
+# Node / frontend
+node_modules/
+**/node_modules/
+src/main/frontend/build/
+npm-debug.log*
+yarn-error.log*
+
+# Docs / CI (not needed in the image build context)
+*.md
+.github/
+.gitlab-ci.yml
+
+# Misc
+*.log
+.DS_Store
